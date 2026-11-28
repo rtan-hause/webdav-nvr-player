@@ -62,6 +62,19 @@ func TestMuxRoutesByFolder(t *testing.T) {
 	}
 }
 
+func TestParseCleansFolders(t *testing.T) {
+	p, err := profile.Parse("reolink,unifi=./unifi//")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID() != "reolink,unifi=unifi" {
+		t.Fatalf("ID = %q", p.ID())
+	}
+	if m := p.Classify("unifi/2026/11/28/Front Door 2026-11-28T01-30-15Z motion.mp4"); m.Kind != profile.Clip {
+		t.Fatalf("kind = %v", m.Kind)
+	}
+}
+
 func TestMuxWithoutRoot(t *testing.T) {
 	p, err := profile.Parse("unifi=unifi")
 	if err != nil {
@@ -81,6 +94,9 @@ func TestParseErrors(t *testing.T) {
 		"reolink=a,unifi=a/":      "both use folder",
 		"reolink,unifi=":          "must be a path",
 		"reolink,unifi=../x":      "must be a path",
+		"reolink,unifi=.":         "must be a path",
+		"reolink,unifi=a/../..":   "must be a path",
+		"reolink=a,unifi=./a":     "both use folder",
 		"reolink,hikvision=other": "unknown camera profile",
 	} {
 		_, err := profile.Parse(spec)

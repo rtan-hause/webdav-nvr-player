@@ -27,7 +27,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "profile": { "type": "string", "pattern": "^\\s*(reolink|unifi)(\\s*=[^,]+)?(\\s*,\\s*(reolink|unifi)(\\s*=[^,]+)?)*\\s*$" },
+        "profile": { "type": "string", "pattern": "^\\s*([Rr][Ee][Oo][Ll][Ii][Nn][Kk]|[Uu][Nn][Ii][Ff][Ii])(\\s*=[^,]+)?(\\s*,\\s*([Rr][Ee][Oo][Ll][Ii][Nn][Kk]|[Uu][Nn][Ii][Ff][Ii])(\\s*=[^,]+)?)*\\s*$" },
         "timeZone": { "type": "string", "minLength": 1 }
       }
     },

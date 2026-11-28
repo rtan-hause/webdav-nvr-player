@@ -2,7 +2,7 @@ package profile
 
 import (
 	"fmt"
-	"slices"
+	"path"
 	"strings"
 	"time"
 )
@@ -30,8 +30,12 @@ func Parse(spec string) (Profile, error) {
 		}
 		dir = strings.Trim(strings.TrimSpace(dir), "/")
 		if hasDir {
-			if dir == "" || slices.Contains(strings.Split(dir, "/"), "..") {
-				return nil, fmt.Errorf("camera profile %q: folder %q must be a path inside the WebDAV root", id, dir)
+			// Clean so "./unifi" or "unifi//" match the canonical paths WebDAV
+			// lists, and so duplicates are caught however they're spelled.
+			raw := dir
+			dir = path.Clean(dir)
+			if dir == "." || dir == ".." || strings.HasPrefix(dir, "../") {
+				return nil, fmt.Errorf("camera profile %q: folder %q must be a path inside the WebDAV root", id, raw)
 			}
 			dir += "/"
 			ids = append(ids, id+"="+strings.TrimSuffix(dir, "/"))
