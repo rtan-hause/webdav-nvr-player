@@ -27,7 +27,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "profile": { "enum": ["reolink"] },
+        "profile": { "type": "string", "pattern": "^\\s*(reolink|unifi)(\\s*=[^,]+)?(\\s*,\\s*(reolink|unifi)(\\s*=[^,]+)?)*\\s*$" },
         "timeZone": { "type": "string", "minLength": 1 }
       }
     },

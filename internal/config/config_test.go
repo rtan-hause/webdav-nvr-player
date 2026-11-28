@@ -144,3 +144,13 @@ func TestFromEnvAuth(t *testing.T) {
 		}
 	}
 }
+
+func TestCameraProfileKeepsFolderCase(t *testing.T) {
+	cfg, err := FromEnv(env(map[string]string{"CAMERA_PROFILE": " Reolink , UniFi = Protect Clips "}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CameraProfile != "reolink,unifi=Protect Clips" {
+		t.Fatalf("CameraProfile = %q", cfg.CameraProfile)
+	}
+}

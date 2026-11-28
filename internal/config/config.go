@@ -115,7 +115,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 
 	if p := get("CAMERA_PROFILE"); p != "" {
-		cfg.CameraProfile = strings.ToLower(p)
+		cfg.CameraProfile = normalizeProfiles(p)
 	}
 	tz := get("CAMERA_TZ")
 	if tz == "" {
@@ -229,4 +229,18 @@ func duration(v string, def, minimum time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("must be at least %v, got %v", minimum, d)
 	}
 	return d, nil
+}
+
+// normalizeProfiles lowercases the profile ids in a CAMERA_PROFILE value such
+// as "Reolink,UniFi=Protect" and trims spaces, keeping folder names as given.
+func normalizeProfiles(spec string) string {
+	entries := strings.Split(spec, ",")
+	for i, e := range entries {
+		id, dir, hasDir := strings.Cut(e, "=")
+		entries[i] = strings.ToLower(strings.TrimSpace(id))
+		if hasDir {
+			entries[i] += "=" + strings.TrimSpace(dir)
+		}
+	}
+	return strings.Join(entries, ",")
 }

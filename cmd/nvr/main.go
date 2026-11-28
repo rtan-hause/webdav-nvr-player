@@ -22,6 +22,7 @@ import (
 	"github.com/rtan-hause/webdav-nvr-player/internal/ingest"
 	"github.com/rtan-hause/webdav-nvr-player/internal/profile"
 	_ "github.com/rtan-hause/webdav-nvr-player/internal/profile/reolink" // registers the "reolink" profile
+	_ "github.com/rtan-hause/webdav-nvr-player/internal/profile/unifi"   // registers the "unifi" profile
 	"github.com/rtan-hause/webdav-nvr-player/internal/signedurl"
 	"github.com/rtan-hause/webdav-nvr-player/internal/source/webdav"
 	"github.com/rtan-hause/webdav-nvr-player/internal/store"
@@ -127,7 +128,7 @@ func run() error {
 	opts := httpapi.Options{Version: version, UI: webui.FS(), Auth: authm}
 	var ing *ingest.Ingester
 	if cfg.WebDAV.Configured() {
-		prof, err := profile.Lookup(cfg.CameraProfile)
+		prof, err := profile.Parse(cfg.CameraProfile)
 		if err != nil {
 			return fmt.Errorf("CAMERA_PROFILE: %w", err)
 		}
