@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/rtan-hause/webdav-nvr-player/compare/v0.3.0...v0.3.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* read unifi clip times with their UTC offset ([#58](https://github.com/rtan-hause/webdav-nvr-player/issues/58)) ([8570d76](https://github.com/rtan-hause/webdav-nvr-player/commit/8570d761fa51fadbf17163e2044757549c183d89))
+
 ## [0.3.0](https://github.com/rtan-hause/webdav-nvr-player/compare/v0.2.1...v0.3.0) (2026-11-28)
 
 
