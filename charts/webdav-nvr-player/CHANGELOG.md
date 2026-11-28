@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/rtan-hause/webdav-nvr-player/compare/webdav-nvr-player-chart-v0.2.1...webdav-nvr-player-chart-v0.3.0) (2026-11-28)
+
+
+### Features
+
+* add unifi profile and per-folder camera profiles ([#55](https://github.com/rtan-hause/webdav-nvr-player/issues/55)) ([c570644](https://github.com/rtan-hause/webdav-nvr-player/commit/c5706443820995eaea887ffea4fa54d833762501))
+
 ## [0.2.1](https://github.com/rtan-hause/webdav-nvr-player/compare/webdav-nvr-player-chart-v0.2.0...webdav-nvr-player-chart-v0.2.1) (2026-11-08)
 
 
