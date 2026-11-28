@@ -15,7 +15,7 @@ Also this app is entirely vibecoded, use at your own risk.
 - SQLite by default, Postgres optional
 - Theater mode and a phone layout
 - Sign-in with a local admin password or OpenID Connect
-- Camera support through per-vendor profiles (Reolink first)
+- Camera support through per-vendor profiles: Reolink FTP uploads, and UniFi Protect event clips saved by [unifi-protect-backup](https://github.com/ep1cman/unifi-protect-backup) (see [internal/profile/unifi](internal/profile/unifi) for the file name format it needs). Several vendors can share one WebDAV root, one top-level folder each (`CAMERA_PROFILE=reolink,unifi=unifi`).
 
 ## Quick start (Docker Compose)
 

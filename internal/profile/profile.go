@@ -40,12 +40,19 @@ type Media struct {
 	// date and clock fields are meaningful; the caller applies the camera's
 	// time zone with In.
 	Local time.Time
+	// UTC says the name's clock is UTC, not the camera's local time, so In
+	// ignores the camera time zone.
+	UTC bool
 }
 
 // In converts the wall-clock time to an instant in loc.
 func (m Media) In(loc *time.Location) time.Time {
 	l := m.Local
-	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), l.Second(), l.Nanosecond(), loc)
+	zone := loc
+	if m.UTC {
+		zone = time.UTC
+	}
+	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), l.Second(), l.Nanosecond(), zone).In(loc)
 }
 
 // Pairing says which uploaded snapshot belongs to which clip.

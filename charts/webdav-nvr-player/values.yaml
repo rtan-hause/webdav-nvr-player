@@ -26,7 +26,9 @@ webdav:
   password: ""
 
 camera:
-  # How file names and folders are laid out. Supported: reolink
+  # How file names and folders are laid out. Supported: reolink, unifi.
+  # Several vendors: "reolink,unifi=unifi" reads unifi/... with the unifi
+  # profile and everything else with reolink.
   profile: reolink
   # Time zone the cameras use in their file names (IANA name).
   timeZone: UTC
