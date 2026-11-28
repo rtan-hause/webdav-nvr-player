@@ -37,12 +37,12 @@ func TestMuxRoutesByFolder(t *testing.T) {
 	}{
 		{"2026/11/06/Living Room_00_20261106215852.mp4", profile.Clip, "Living Room", false},
 		{"/2026/11/06/Living Room_00_20261106215851.jpg", profile.Snapshot, "Living Room", false},
-		{"Protect Clips/2026/11/28/Front Door 2026-11-28T01-30-15Z motion.mp4", profile.Clip, "Front Door", true},
+		{"Protect Clips/2026/11/28/Front Door 2026-11-28T01-30-15-0800 motion.mp4", profile.Clip, "Front Door", true},
 		// Each folder only uses its own profile.
 		{"Protect Clips/2026/11/06/Living Room_00_20261106215852.mp4", profile.Ignore, "", false},
-		{"2026/11/28/Front Door 2026-11-28T01-30-15Z motion.mp4", profile.Ignore, "", false},
+		{"2026/11/28/Front Door 2026-11-28T01-30-15-0800 motion.mp4", profile.Ignore, "", false},
 		// A folder that merely starts with the same name isn't it.
-		{"Protect Clips2/2026/11/28/Front Door 2026-11-28T01-30-15Z motion.mp4", profile.Ignore, "", false},
+		{"Protect Clips2/2026/11/28/Front Door 2026-11-28T01-30-15-0800 motion.mp4", profile.Ignore, "", false},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			m := p.Classify(tc.path)
@@ -70,7 +70,7 @@ func TestParseCleansFolders(t *testing.T) {
 	if p.ID() != "reolink,unifi=unifi" {
 		t.Fatalf("ID = %q", p.ID())
 	}
-	if m := p.Classify("unifi/2026/11/28/Front Door 2026-11-28T01-30-15Z motion.mp4"); m.Kind != profile.Clip {
+	if m := p.Classify("unifi/2026/11/28/Front Door 2026-11-28T01-30-15-0800 motion.mp4"); m.Kind != profile.Clip {
 		t.Fatalf("kind = %v", m.Kind)
 	}
 }
@@ -83,7 +83,7 @@ func TestMuxWithoutRoot(t *testing.T) {
 	if m := p.Classify("2026/11/06/Living Room_00_20261106215852.mp4"); m.Kind != profile.Ignore {
 		t.Fatalf("file outside every folder: kind = %v", m.Kind)
 	}
-	if m := p.Classify("unifi/2026/11/28/Front Door 2026-11-28T01-30-15Z motion.mp4"); m.Kind != profile.Clip {
+	if m := p.Classify("unifi/2026/11/28/Front Door 2026-11-28T01-30-15-0800 motion.mp4"); m.Kind != profile.Clip {
 		t.Fatalf("kind = %v", m.Kind)
 	}
 }

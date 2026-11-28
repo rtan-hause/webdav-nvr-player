@@ -2,14 +2,17 @@
 // unifi-protect-backup (github.com/ep1cman/unifi-protect-backup).
 //
 // That tool names files with a Python format string over each Protect event,
-// and Protect reports event times in UTC. This profile expects
+// after converting the event's times to the Protect console's time zone. This
+// profile expects the UTC offset in the name, so it never depends on that zone:
 //
-//	FILE_STRUCTURE_FORMAT={event.start:%Y/%m/%d}/{camera_name} {event.start:%Y-%m-%dT%H-%M-%S}Z {detection_type}.mp4
+//	FILE_STRUCTURE_FORMAT={event.start:%Y/%m/%d}/{camera_name} {event.start:%Y-%m-%dT%H-%M-%S%z} {detection_type}.mp4
 //
-// for example "2026/11/28/Front Door 2026-11-28T01-30-15Z smartDetectZone (person).mp4":
-// a UTC date folder, then the camera name, the event's UTC start and what
-// triggered it. The tool's default layout ({camera_name}/{date}/{event.end}
-// ...) doesn't work here: it names clips by when they end, and puts cameras
+// for example "2026/11/28/Front Door 2026-11-28T15-38-50-0800 smartDetectZone (vehicle).mp4":
+// a date folder and start time in the console's zone, the offset from UTC,
+// then what triggered the event. The tool strips "+" from names, so an offset
+// east of UTC appears as bare digits ("T09-00-000100" is 09:00 at +01:00).
+// The tool's default layout ({camera_name}/{date}/{event.end} ...) doesn't
+// work here: it names clips by when they end, has no offset, and puts cameras
 // above dates, so one day's files can't be listed without knowing the cameras.
 //
 // Each event is one regular (not fragmented) MP4. No snapshots are uploaded.
@@ -17,6 +20,7 @@ package unifi
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,34 +32,44 @@ func init() { profile.Register(Profile{}) }
 // Profile implements profile.Profile for unifi-protect-backup uploads.
 type Profile struct{}
 
-// The camera is matched lazily so the first "<space><timestamp>Z" ends it;
-// the detection type after the timestamp is optional.
-var name = regexp.MustCompile(`^(.+?) (\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})Z(?: .*)?\.([A-Za-z0-9]+)$`)
+// The camera is matched lazily so the first "<space><timestamp><offset>" ends
+// it; the detection type after the timestamp is optional.
+var name = regexp.MustCompile(`^(.+?) (\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})(-?)(\d{2})(\d{2})(?: .*)?\.([A-Za-z0-9]+)$`)
 
 func (Profile) ID() string   { return "unifi" }
 func (Profile) Name() string { return "UniFi Protect (unifi-protect-backup)" }
 
-// Classify reads the camera and UTC start from the file name. Folders are not
-// consulted.
+// Classify reads the camera and start instant from the file name. Folders are
+// not consulted.
 func (Profile) Classify(relPath string) profile.Media {
 	base := relPath[strings.LastIndex(relPath, "/")+1:]
 	m := name.FindStringSubmatch(base)
-	if m == nil || !strings.EqualFold(m[3], "mp4") {
+	if m == nil || !strings.EqualFold(m[6], "mp4") {
 		return profile.Media{}
 	}
-	start, err := time.Parse("2006-01-02T15-04-05", m[2])
+	wall, err := time.Parse("2006-01-02T15-04-05", m[2])
 	if err != nil {
 		return profile.Media{} // e.g. month 13
+	}
+	oh, _ := strconv.Atoi(m[4])
+	om, _ := strconv.Atoi(m[5])
+	if oh > 14 || om > 59 {
+		return profile.Media{}
+	}
+	offset := oh*3600 + om*60
+	if m[3] == "-" {
+		offset = -offset
 	}
 	camera := strings.TrimSpace(m[1])
 	if camera == "" {
 		return profile.Media{}
 	}
-	return profile.Media{Kind: profile.Clip, Camera: camera, Local: start, UTC: true}
+	start := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), 0, time.FixedZone("", offset))
+	return profile.Media{Kind: profile.Clip, Camera: camera, Local: start.UTC(), UTC: true}
 }
 
-// DateDirs: folders are UTC dates, and one camera-local day overlaps up to
-// three of them (the day before or after, depending on the zone).
+// DateDirs: folders are dates in the Protect console's zone, which may differ
+// from CAMERA_TZ, so a camera-local day can overlap the day before or after.
 func (Profile) DateDirs(year int, month time.Month, day int) []string {
 	d := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 	return []string{
