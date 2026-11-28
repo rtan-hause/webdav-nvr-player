@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/rtan-hause/webdav-nvr-player/compare/webdav-nvr-player-chart-v0.3.0...webdav-nvr-player-chart-v0.3.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **main:** release 0.3.0 ([#23](https://github.com/rtan-hause/webdav-nvr-player/issues/23)) ([1db3c7f](https://github.com/rtan-hause/webdav-nvr-player/commit/1db3c7f14f869cfdbec91a2ee60f6ee5984ecff3))
+
 ## [0.3.0](https://github.com/rtan-hause/webdav-nvr-player/compare/webdav-nvr-player-chart-v0.2.1...webdav-nvr-player-chart-v0.3.0) (2026-11-28)
 
 
