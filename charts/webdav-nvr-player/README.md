@@ -70,7 +70,7 @@ The pod keeps its SQLite index and thumbnails on a ReadWriteOnce volume (`persis
 | `indexing.scanInterval` / `fullScanInterval` | `5m` / `24h` | Rescan of recent folders / full crawl |
 | `indexing.workers` | `2` | Clips probed at once |
 | `auth.mode` | `password` | `password`, `oidc` or `none` |
-| `auth.publicURL` | `""` | Address people open; required for OIDC |
+| `auth.publicURL` | `""` | Address people open; required for OIDC, also needed for the app lock (an `https://` host name) |
 | `auth.oidc.*` | | `issuer`, `clientID`/`clientSecret` or `existingSecret` + `clientIDKey`/`clientSecretKey`, `scopes`, `providerName` |
 | `database.url` | `""` | Postgres URL (or `existingSecret` + `urlKey`); empty uses SQLite on the volume |
 | `persistence.enabled` / `size` / `storageClass` / `existingClaim` | `true` / `5Gi` / `""` / `""` | Data volume |

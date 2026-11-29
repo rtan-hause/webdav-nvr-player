@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -32,6 +33,46 @@ type Config struct {
 	Auth      AuthMode // AUTH: password (default), oidc or none
 	PublicURL string   // PUBLIC_URL: where users reach the app, e.g. https://nvr.example.com (required for oidc)
 	OIDC      OIDC
+	AppLock   AppLock // worked out from AUTH and PUBLIC_URL
+}
+
+// AppLock is the passkey (WebAuthn) setup for the app lock. There's no
+// setting of its own: it's on when PUBLIC_URL is an https:// address on a
+// host name (or http://localhost for development) and sign-in is on.
+type AppLock struct {
+	RPID   string // the passkey domain (WebAuthn relying party ID): PUBLIC_URL's host, without the port
+	Origin string // the only origin passkeys are accepted from: PUBLIC_URL
+	Off    string // why the lock is off, for logs and Settings; empty when it's on
+}
+
+// On reports whether the app lock can be used.
+func (a AppLock) On() bool { return a.Off == "" }
+
+// appLock works out the passkey domain from the public URL. A wider domain
+// (example.com for nvr.example.com) is never used: passkeys made for it
+// would work on every other site under it too.
+func appLock(mode AuthMode, publicURL string) AppLock {
+	const needHTTPS = "Set PUBLIC_URL to an https address to use app lock."
+	if mode == AuthNone {
+		return AppLock{Off: "Sign-in is off (AUTH=none), so there's no one to check."}
+	}
+	if publicURL == "" {
+		return AppLock{Off: needHTTPS}
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil {
+		return AppLock{Off: needHTTPS}
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case net.ParseIP(host) != nil:
+		// WebAuthn doesn't accept an IP address as the passkey domain.
+		return AppLock{Off: needHTTPS + " Passkeys need a host name, not an IP address."}
+	case u.Scheme == "https", u.Scheme == "http" && host == "localhost":
+		return AppLock{RPID: host, Origin: u.Scheme + "://" + strings.ToLower(u.Host)}
+	default:
+		return AppLock{Off: needHTTPS}
+	}
 }
 
 // AuthMode is how people sign in.
@@ -180,6 +221,7 @@ func readAuth(cfg *Config, getenv func(string) string) error {
 		}
 		cfg.PublicURL = strings.TrimSuffix(u, "/")
 	}
+	cfg.AppLock = appLock(cfg.Auth, cfg.PublicURL)
 
 	if cfg.Auth != AuthOIDC {
 		return nil

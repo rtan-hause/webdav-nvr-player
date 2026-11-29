@@ -20,6 +20,10 @@ Sign-in goes through {{ .Values.auth.oidc.issuer }}. Register this redirect URL 
 {{- else }}
 Sign-in is OFF (auth.mode=none): anyone who can reach the app can watch the cameras.
 {{- end }}
+{{- if and (ne .Values.auth.mode "none") (not (hasPrefix "https://" .Values.auth.publicURL)) }}
+
+The app lock (passkey unlock) is off: set auth.publicURL to the https:// address people open to use it.
+{{- end }}
 {{ if not .Values.webdav.url }}
 No recordings server is set yet: set webdav.url and the credentials, then upgrade.
 {{- end }}
