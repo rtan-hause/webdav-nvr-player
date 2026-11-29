@@ -16,7 +16,9 @@ import { Viewport } from './components/Viewport'
 import { StatusPage } from './StatusPage'
 import { Settings } from './Settings'
 import { SignIn } from './SignIn'
-import { fetchAuth, SIGNED_OUT, type AuthStatus } from './lib/api'
+import { AUTH_CHANGED, fetchAuth, LOCKED, SIGNED_OUT, type AuthStatus } from './lib/api'
+import { Cover, Unlock } from './AppLock'
+import { relock, useAppLock } from './app/lock'
 
 // Layout C "Split" (plan decision 14): clip list on the left, video and
 // timeline on the right; stacked on a phone. Theater mode (decision 18) puts
@@ -49,10 +51,22 @@ export default function App() {
       })
     // Any API call answered "sign in" (session expired or signed out elsewhere) returns here.
     const signedOut = () => setAuth((a) => (a && a.mode !== 'none' ? { ...a, signed_in: false, user: undefined } : a))
+    // Passkeys or the lock time changed in Settings.
+    const changed = () => {
+      fetchAuth()
+        .then((a) => {
+          if (live) setAuth(a)
+        })
+        .catch(() => {})
+    }
     window.addEventListener(SIGNED_OUT, signedOut)
+    window.addEventListener(LOCKED, relock)
+    window.addEventListener(AUTH_CHANGED, changed)
     return () => {
       live = false
       window.removeEventListener(SIGNED_OUT, signedOut)
+      window.removeEventListener(LOCKED, relock)
+      window.removeEventListener(AUTH_CHANGED, changed)
     }
   }, [])
 
@@ -68,7 +82,15 @@ export default function App() {
     )
   }
   if (!auth) return <p className="grid h-full place-items-center text-muted">Loading…</p>
-  if (!auth.signed_in) return <SignIn auth={auth} onSignedIn={setAuth} />
+  if (!auth.signed_in) {
+    // The sign-in reply doesn't say whether the app lock is on; ask.
+    const signedIn = (a: AuthStatus) => {
+      setAuth(a)
+      window.dispatchEvent(new Event(AUTH_CHANGED))
+    }
+    return <SignIn auth={auth} onSignedIn={signedIn} />
+  }
+  if (auth.locked) return <Unlock auth={auth} />
   return (
     <SignedIn
       auth={auth}
@@ -82,6 +104,16 @@ export default function App() {
 }
 
 function SignedIn({ auth, onSignOut }: { auth: AuthStatus; onSignOut: () => void }) {
+  const covered = useAppLock(auth)
+  return (
+    <>
+      <Pages auth={auth} onSignOut={onSignOut} />
+      {covered && <Cover />}
+    </>
+  )
+}
+
+function Pages({ auth, onSignOut }: { auth: AuthStatus; onSignOut: () => void }) {
   const [phase, setPhase] = useState<Boot | { kind: 'loading' }>({ kind: 'loading' })
   const hash = useHash()
 

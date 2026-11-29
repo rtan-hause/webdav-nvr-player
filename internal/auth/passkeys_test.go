@@ -108,6 +108,10 @@ func TestPasskeysNeedRecentProof(t *testing.T) {
 		t.Fatalf("passkeys: %+v", l)
 	}
 	pid := strconv.FormatInt(l.Passkeys[0].ID, 10)
+	// This test is about proof, not the lock: lock only at sign-in.
+	if code, _ := r.do(t, "PUT", "/api/lock", map[string]int{"minutes": 0}); code != 200 {
+		t.Fatalf("lock time: %d", code)
+	}
 
 	// Removing needs proof too; a passkey check is proof.
 	r.clk.add(ProofFor + time.Second)

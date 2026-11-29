@@ -192,6 +192,9 @@ func TestPasskeysAndVerified(t *testing.T) {
 		if x, _ := s.SessionByHash(ctx, "a", t0); x.VerifiedMS != t0+5*sec {
 			t.Fatalf("verified_ms = %d", x.VerifiedMS)
 		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.LockEnabled || x.LockMinutes != 0 || x.UnlockedUntilMS != 0 {
+			t.Fatalf("lock before any passkey: %+v", x)
+		}
 
 		id, err := s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{1, 2, 3}, Credential: []byte(`{"a":1}`), Name: "Pixel", CreatedMS: t0})
 		if err != nil {
@@ -202,6 +205,24 @@ func TestPasskeysAndVerified(t *testing.T) {
 		}
 		s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{4}, Credential: []byte(`{}`), Name: "Mac", CreatedMS: t0})
 
+		if x, _ := s.SessionByHash(ctx, "a", t0); !x.LockEnabled {
+			t.Fatal("a user with a passkey is lock-enabled")
+		}
+		if err := s.SetLockMinutes(ctx, "a", 15, t0+15*60*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.LockMinutes != 15 || x.UnlockedUntilMS != t0+15*60*sec {
+			t.Fatalf("lock minutes: %+v", x)
+		}
+		if err := s.UnlockSession(ctx, "a", t0+7*sec, t0+99*sec); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetSessionUnlocked(ctx, "a", t0+98*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.VerifiedMS != t0+7*sec || x.UnlockedUntilMS != t0+98*sec {
+			t.Fatalf("unlock: %+v", x)
+		}
 		if err := s.PasskeyUsed(ctx, id, []byte{1, 2, 3}, []byte(`{"a":2}`), t0+9*sec); err != nil {
 			t.Fatal(err)
 		}
