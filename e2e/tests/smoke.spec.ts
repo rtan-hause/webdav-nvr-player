@@ -26,6 +26,29 @@ test('health and version are served without signing in', async ({ request }) => 
   expect(await request.get('/api/clips?from=0&to=1').then((r) => r.status())).toBe(401)
 })
 
+test('serves an installable app manifest without signing in', async ({ request }) => {
+  const res = await request.get('/manifest.webmanifest')
+  expect(res.status()).toBe(200)
+  expect(res.headers()['content-type']).toBe('application/manifest+json')
+  const m = await res.json()
+  expect(m).toMatchObject({ start_url: '/', scope: '/', display: 'standalone' })
+  for (const icon of m.icons as { src: string; type: string }[]) {
+    const img = await request.get(icon.src)
+    expect(img.status(), icon.src).toBe(200)
+    expect(img.headers()['content-type'], icon.src).toBe(icon.type)
+  }
+  // Chrome needs a 192 and a 512 px icon to offer "Install app".
+  expect((m.icons as { sizes: string }[]).map((i) => i.sizes)).toEqual(expect.arrayContaining(['192x192', '512x512']))
+})
+
+test('Chromium considers the app installable', async ({ page }) => {
+  await page.goto('/')
+  const cdp = await page.context().newCDPSession(page)
+  await expect
+    .poll(async () => ((await cdp.send('Page.getInstallabilityErrors')) as { installabilityErrors: { errorId: string }[] }).installabilityErrors.map((e) => e.errorId))
+    .toEqual([])
+})
+
 test('indexes the WebDAV recordings', async ({ request }) => {
   expect(password, 'NVR_PASSWORD from the server log').not.toBe('')
   await signIn(request)

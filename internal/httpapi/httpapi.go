@@ -95,6 +95,10 @@ func spa(ui fs.FS) http.Handler {
 					// Vite fingerprints asset names, so they never change.
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
+				if path.Ext(name) == ".webmanifest" {
+					// Not in Go's built-in types, and the image has no /etc/mime.types.
+					w.Header().Set("Content-Type", "application/manifest+json")
+				}
 				files.ServeHTTP(w, r)
 				return
 			}
