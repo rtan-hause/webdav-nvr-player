@@ -190,7 +190,12 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if user == "" {
 		user = idt.Subject
 	}
-	if err := m.startSession(w, r, user); err != nil {
+	userID, err := m.opts.Store.UpsertOIDCUser(r.Context(), idt.Issuer, idt.Subject, user, m.now().UnixMilli())
+	if err == nil {
+		err = m.startSession(w, r, userID, user)
+	}
+	if err != nil {
+		slog.Error("OIDC sign-in couldn’t be saved", "err", err)
 		failed(w, r, "Sign-in didn’t complete. Try again.")
 		return
 	}

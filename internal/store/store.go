@@ -35,6 +35,11 @@ type Store struct {
 // Open connects to Postgres when databaseURL is a postgres:// URL, otherwise
 // opens (creating if needed) SQLite at dataDir/nvr.db, and applies migrations.
 func Open(ctx context.Context, databaseURL, dataDir string) (*Store, error) {
+	return open(ctx, databaseURL, dataDir, 0)
+}
+
+// open is Open, applying migrations only up to version upTo (0: all of them).
+func open(ctx context.Context, databaseURL, dataDir string, upTo int) (*Store, error) {
 	var s *Store
 	switch {
 	case strings.HasPrefix(databaseURL, "postgres://"), strings.HasPrefix(databaseURL, "postgresql://"):
@@ -65,7 +70,7 @@ func Open(ctx context.Context, databaseURL, dataDir string) (*Store, error) {
 		s.db.Close()
 		return nil, fmt.Errorf("connecting to the database: %w", err)
 	}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrate(ctx, upTo); err != nil {
 		s.db.Close()
 		return nil, err
 	}
@@ -101,7 +106,7 @@ func (s *Store) q(query string) string {
 	return b.String()
 }
 
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, upTo int) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("migrations: %w", err)
 	}
@@ -119,6 +124,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		v, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
 		if err != nil {
 			return fmt.Errorf("migration %s: name must start with a number", name)
+		}
+		if upTo > 0 && v > upTo {
+			break
 		}
 		var exists int
 		err = s.db.QueryRowContext(ctx, s.q(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`), v).Scan(&exists)

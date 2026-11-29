@@ -6,48 +6,66 @@ import (
 	"errors"
 )
 
-// User is a local account (password sign-in).
+// User is an account: a local one (password sign-in, empty Issuer) or one
+// from an OIDC provider, keyed on Issuer and Subject.
 type User struct {
 	ID           int64
-	Username     string
-	PasswordHash string
+	Username     string // local: the sign-in name. OIDC: a display name, updated at each sign-in
+	PasswordHash string // local accounts only
+	Issuer       string
+	Subject      string
 }
 
 // Session is a signed-in browser. TokenHash is the SHA-256 of the cookie value.
 type Session struct {
 	TokenHash string
-	Username  string
+	UserID    int64  // 0 for a session from before users rows existed for everyone
+	Username  string // the user's name when the session started, for display
 	CreatedMS int64
 	SeenMS    int64
 	ExpiresMS int64
 }
 
-// CountUsers returns how many local users exist.
-func (s *Store) CountUsers(ctx context.Context) (int, error) {
+// CountLocalUsers returns how many local (password) users exist.
+func (s *Store) CountLocalUsers(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE issuer = ''`).Scan(&n)
 	return n, err
 }
 
-// CreateUser adds a local user.
-func (s *Store) CreateUser(ctx context.Context, username, hash string, nowMS int64) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO users (username, password_hash, created_ms) VALUES (?, ?, ?)`), username, hash, nowMS)
-	return err
+// CreateUser adds a local user and returns its id.
+func (s *Store) CreateUser(ctx context.Context, username, hash string, nowMS int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, s.q(`INSERT INTO users (username, password_hash, created_ms) VALUES (?, ?, ?) RETURNING id`), username, hash, nowMS).Scan(&id)
+	return id, err
 }
 
 // UserByName returns a local user, or ErrNotFound.
 func (s *Store) UserByName(ctx context.Context, username string) (User, error) {
 	var u User
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT id, username, password_hash FROM users WHERE username = ?`), username).Scan(&u.ID, &u.Username, &u.PasswordHash)
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT id, username, password_hash FROM users WHERE username = ? AND issuer = ''`), username).Scan(&u.ID, &u.Username, &u.PasswordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
 	return u, err
 }
 
-// SetPassword replaces a user's password hash. ErrNotFound if there's no such user.
+// UpsertOIDCUser returns the id of the user with this issuer and subject,
+// creating it on first sign-in. username (a display name) is updated each time.
+func (s *Store) UpsertOIDCUser(ctx context.Context, issuer, subject, username string, nowMS int64) (int64, error) {
+	if issuer == "" || subject == "" {
+		return 0, errors.New("an OIDC user needs an issuer and a subject")
+	}
+	var id int64
+	err := s.db.QueryRowContext(ctx, s.q(`INSERT INTO users (username, issuer, subject, created_ms) VALUES (?, ?, ?, ?)
+		ON CONFLICT (issuer, subject) WHERE issuer <> '' DO UPDATE SET username = excluded.username
+		RETURNING id`), username, issuer, subject, nowMS).Scan(&id)
+	return id, err
+}
+
+// SetPassword replaces a local user's password hash. ErrNotFound if there's no such user.
 func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
-	res, err := s.db.ExecContext(ctx, s.q(`UPDATE users SET password_hash = ? WHERE username = ?`), hash, username)
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE users SET password_hash = ? WHERE username = ? AND issuer = ''`), hash, username)
 	if err != nil {
 		return err
 	}
@@ -59,16 +77,16 @@ func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
 
 // CreateSession stores a new session.
 func (s *Store) CreateSession(ctx context.Context, x Session) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, username, created_ms, seen_ms, expires_ms) VALUES (?, ?, ?, ?, ?)`),
-		x.TokenHash, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS)
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms) VALUES (?, ?, ?, ?, ?, ?)`),
+		x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS)
 	return err
 }
 
 // SessionByHash returns a session that hasn't expired at nowMS, or ErrNotFound.
 func (s *Store) SessionByHash(ctx context.Context, tokenHash string, nowMS int64) (Session, error) {
 	var x Session
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT token_hash, username, created_ms, seen_ms, expires_ms FROM sessions WHERE token_hash = ? AND expires_ms > ?`), tokenHash, nowMS).
-		Scan(&x.TokenHash, &x.Username, &x.CreatedMS, &x.SeenMS, &x.ExpiresMS)
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT token_hash, COALESCE(user_id, 0), username, created_ms, seen_ms, expires_ms FROM sessions WHERE token_hash = ? AND expires_ms > ?`), tokenHash, nowMS).
+		Scan(&x.TokenHash, &x.UserID, &x.Username, &x.CreatedMS, &x.SeenMS, &x.ExpiresMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
@@ -88,9 +106,9 @@ func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
 }
 
 // DeleteOtherSessions signs out every session except keepHash (empty keeps none).
-// With username set it only touches that user's sessions.
-func (s *Store) DeleteOtherSessions(ctx context.Context, username, keepHash string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE token_hash <> ? AND (? = '' OR username = ?)`), keepHash, username, username)
+// With userID set it only touches that user's sessions.
+func (s *Store) DeleteOtherSessions(ctx context.Context, userID int64, keepHash string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE token_hash <> ? AND (? = 0 OR user_id = ?)`), keepHash, userID, userID)
 	if err != nil {
 		return 0, err
 	}
