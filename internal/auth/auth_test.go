@@ -300,6 +300,7 @@ type fakeIDP struct {
 	challenge string // code_challenge from the authorize redirect
 	nonce     string
 	badNonce  bool
+	authTime  time.Time // when the provider last checked the user; zero leaves auth_time out
 }
 
 func newFakeIDP(t *testing.T, clientID string) *fakeIDP {
@@ -333,10 +334,14 @@ func newFakeIDP(t *testing.T, clientID string) *fakeIDP {
 			nonce = "something else"
 		}
 		now := time.Now()
-		claims, _ := json.Marshal(map[string]any{
+		c := map[string]any{
 			"iss": p.srv.URL, "aud": clientID, "sub": "user-123", "email": "richard@example.com",
 			"nonce": nonce, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
-		})
+		}
+		if !p.authTime.IsZero() {
+			c["auth_time"] = p.authTime.Unix()
+		}
+		claims, _ := json.Marshal(c)
 		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "k1"}}, nil)
 		jws, _ := signer.Sign(claims)
 		idt, _ := jws.CompactSerialize()
@@ -457,4 +462,98 @@ func TestSessionWithoutUserIsSignedOut(t *testing.T) {
 	if _, err := r.st.SessionByHash(context.Background(), hashToken("old"), now); err == nil {
 		t.Fatal("the old session should be deleted")
 	}
+}
+
+// oidcLogin starts a sign-in at /auth/oidc/login?<query> and returns the
+// provider's authorize parameters and the callback the provider would send
+// the browser back to.
+func oidcLogin(t *testing.T, r *rig, idp *fakeIDP, query string) (url.Values, string) {
+	t.Helper()
+	resp, err := r.client.Get(r.srv.URL + "/auth/oidc/login?" + query)
+	if err != nil || resp.StatusCode != 302 {
+		t.Fatalf("login redirect: %v %v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	q := loc.Query()
+	idp.challenge, idp.nonce = q.Get("code_challenge"), q.Get("nonce")
+	return q, r.srv.URL + "/auth/oidc/callback?code=good-code&state=" + url.QueryEscape(q.Get("state"))
+}
+
+func (r *rig) get(t *testing.T, u string) string {
+	t.Helper()
+	resp, err := r.client.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.Header.Get("Location")
+}
+
+func TestOIDCSignInAsProof(t *testing.T) {
+	idp := newFakeIDP(t, "nvr")
+	r := newRig(t, Options{Mode: config.AuthOIDC, AppLock: testLock, OIDC: config.OIDC{Issuer: idp.srv.URL, ClientID: "nvr", ClientSecret: "s", Scopes: []string{"openid"}}})
+	r.m.now = time.Now
+
+	// Silent single sign-on: the provider checked the user an hour ago.
+	idp.authTime = time.Now().Add(-time.Hour)
+	q, cb := oidcLogin(t, r, idp, "next=/")
+	if q.Has("prompt") || q.Has("max_age") {
+		t.Fatalf("a normal sign-in must stay single sign-on: %v", q)
+	}
+	if loc := r.get(t, cb); loc != "/" {
+		t.Fatalf("callback: %q", loc)
+	}
+	if l := r.passkeys(t); l.VerifiedUntil != 0 {
+		t.Fatalf("silent sign-in must not count as proof: %+v", l)
+	}
+	if code, _ := r.do(t, "POST", "/api/passkeys/begin", map[string]any{}); code != 403 {
+		t.Fatalf("begin after silent sign-in: %d", code)
+	}
+	old := sessionToken(t, r)
+
+	// "Confirm it's you" asks the provider to check again; one that ignores
+	// that (old auth_time, or none at all) is refused and the session stays.
+	for _, at := range []time.Time{time.Now().Add(-time.Hour), {}} {
+		idp.authTime = at
+		q, cb = oidcLogin(t, r, idp, "reauth=1&next=/%23/settings")
+		if q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+			t.Fatalf("reauth must ask the provider to sign in again: %v", q)
+		}
+		if loc := r.get(t, cb); !strings.HasPrefix(loc, "/?auth_error=") {
+			t.Fatalf("provider ignored prompt=login (auth_time %v): %q", at, loc)
+		}
+		if sessionToken(t, r) != old {
+			t.Fatal("a refused re-check must leave the session alone")
+		}
+	}
+
+	// The provider asked again: a new session with proof, the old one gone.
+	idp.authTime = time.Now().Add(-10 * time.Second)
+	_, cb = oidcLogin(t, r, idp, "reauth=1&next=/%23/settings")
+	if loc := r.get(t, cb); loc != "/#/settings" {
+		t.Fatalf("reauth callback: %q", loc)
+	}
+	if l := r.passkeys(t); l.VerifiedUntil < time.Now().Add(ProofFor-time.Minute).UnixMilli() {
+		t.Fatalf("fresh sign-in should be proof: %+v", l)
+	}
+	if code, _ := r.do(t, "POST", "/api/passkeys/begin", map[string]any{}); code != 200 {
+		t.Fatalf("begin after reauth: %d", code)
+	}
+	if _, err := r.st.SessionByHash(context.Background(), hashToken(old), 0); err == nil {
+		t.Fatal("signing in again must end this browser's old session")
+	}
+}
+
+// sessionToken returns the rig client's session cookie.
+func sessionToken(t *testing.T, r *rig) string {
+	t.Helper()
+	u, _ := url.Parse(r.srv.URL)
+	for _, c := range r.client.Jar.Cookies(u) {
+		if c.Name == cookieName {
+			return c.Value
+		}
+	}
+	t.Fatal("no session cookie")
+	return ""
 }

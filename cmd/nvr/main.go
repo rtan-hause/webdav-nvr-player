@@ -107,7 +107,7 @@ func run() error {
 	}
 	defer st.Close()
 
-	authm := auth.New(auth.Options{Mode: cfg.Auth, Store: st, PublicURL: cfg.PublicURL, OIDC: cfg.OIDC})
+	authm := auth.New(auth.Options{Mode: cfg.Auth, Store: st, PublicURL: cfg.PublicURL, OIDC: cfg.OIDC, AppLock: cfg.AppLock})
 	switch cfg.Auth {
 	case config.AuthPassword:
 		pw, err := authm.Bootstrap(ctx)
