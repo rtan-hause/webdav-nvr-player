@@ -155,3 +155,49 @@ func TestMigrationLinksSessionsToUsers(t *testing.T) {
 		}
 	})
 }
+
+func TestPasskeysAndVerified(t *testing.T) {
+	backends(t, func(t *testing.T, s *Store) {
+		alice, _ := s.CreateUser(ctx, "alice", "h", t0)
+		bob, _ := s.UpsertOIDCUser(ctx, "https://auth.example.com", "bob", "bob@example.com", t0)
+
+		if err := s.CreateSession(ctx, Session{TokenHash: "a", UserID: alice, Username: "alice", ExpiresMS: t0 + 100*sec, VerifiedMS: t0}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetSessionVerified(ctx, "a", t0+5*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.VerifiedMS != t0+5*sec {
+			t.Fatalf("verified_ms = %d", x.VerifiedMS)
+		}
+
+		id, err := s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{1, 2, 3}, Credential: []byte(`{"a":1}`), Name: "Pixel", CreatedMS: t0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddPasskey(ctx, Passkey{UserID: bob, CredentialID: []byte{1, 2, 3}, Credential: []byte(`{}`), Name: "copy", CreatedMS: t0}); err == nil {
+			t.Fatal("a credential id can only be stored once")
+		}
+		s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{4}, Credential: []byte(`{}`), Name: "Mac", CreatedMS: t0})
+
+		if err := s.PasskeyUsed(ctx, id, []byte(`{"a":2}`), t0+9*sec); err != nil {
+			t.Fatal(err)
+		}
+		ps, err := s.Passkeys(ctx, alice)
+		if err != nil || len(ps) != 2 || ps[0].Name != "Pixel" || string(ps[0].Credential) != `{"a":2}` || ps[0].LastUsedMS != t0+9*sec || string(ps[0].CredentialID) != "\x01\x02\x03" {
+			t.Fatalf("Passkeys = %+v, %v", ps, err)
+		}
+		if ps, _ := s.Passkeys(ctx, bob); len(ps) != 0 {
+			t.Fatalf("bob's passkeys: %+v", ps)
+		}
+		if err := s.DeletePasskey(ctx, bob, id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("deleting someone else's passkey: %v", err)
+		}
+		if err := s.DeletePasskey(ctx, alice, id); err != nil {
+			t.Fatal(err)
+		}
+		if ps, _ := s.Passkeys(ctx, alice); len(ps) != 1 || ps[0].Name != "Mac" {
+			t.Fatalf("after delete: %+v", ps)
+		}
+	})
+}

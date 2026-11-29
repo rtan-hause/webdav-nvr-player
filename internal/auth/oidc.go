@@ -25,6 +25,12 @@ import (
 // OpenID Connect sign-in: authorization code flow with PKCE, state and nonce.
 // The state, nonce and PKCE verifier ride in a short-lived signed cookie, so
 // nothing is kept on the server between the redirect and the callback.
+//
+// /auth/oidc/login?reauth=1 asks the provider to check the user again
+// (prompt=login, max_age=0) even if it has a session of its own. It's used
+// to prove who's using the app before adding or removing a passkey. The
+// provider's auth_time must then be from the last couple of minutes, in case
+// it ignored the request and signed the user in silently.
 
 const flowCookie = "nvr_oidc"
 
@@ -66,6 +72,7 @@ type flow struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Next     string `json:"r"`
+	Reauth   bool   `json:"a,omitempty"`
 	Expires  int64  `json:"e"`
 }
 
@@ -127,11 +134,17 @@ func (m *Manager) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := flow{State: randomString(), Nonce: randomString(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next")), Expires: m.now().Add(10 * time.Minute).Unix()}
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)}
+	if r.URL.Query().Get("reauth") == "1" {
+		// max_age=0 also makes auth_time a required claim in the ID token.
+		f.Reauth = true
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: flowCookie, Value: m.oidc.seal(f), Path: "/auth/oidc/", MaxAge: 600,
 		HttpOnly: true, Secure: m.secure(r), SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, conf.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+	http.Redirect(w, r, conf.AuthCodeURL(f.State, opts...), http.StatusFound)
 }
 
 func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
@@ -181,8 +194,15 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		Email             string `json:"email"`
 		PreferredUsername string `json:"preferred_username"`
 		Name              string `json:"name"`
+		AuthTime          int64  `json:"auth_time"`
 	}
 	_ = idt.Claims(&claims)
+	verified := claims.AuthTime > 0 && m.now().Sub(time.Unix(claims.AuthTime, 0)).Abs() <= freshSignIn
+	if f.Reauth && !verified {
+		slog.Warn("OIDC provider didn’t check the user again", "sub", idt.Subject, "auth_time", claims.AuthTime)
+		failed(w, r, "Your sign-in provider didn’t ask you to sign in again, so this couldn’t confirm it’s you. Sign out of the provider and try again.")
+		return
+	}
 	user := claims.Email
 	if user == "" {
 		user = claims.PreferredUsername
@@ -192,7 +212,7 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, err := m.opts.Store.UpsertOIDCUser(r.Context(), idt.Issuer, idt.Subject, user, m.now().UnixMilli())
 	if err == nil {
-		err = m.startSession(w, r, userID, user)
+		err = m.startSession(w, r, userID, user, verified)
 	}
 	if err != nil {
 		slog.Error("OIDC sign-in couldn’t be saved", "err", err)

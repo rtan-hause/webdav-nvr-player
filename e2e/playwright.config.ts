@@ -10,7 +10,8 @@ export default defineConfig({
   timeout: 60_000,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }], ['github']] : [['list']],
   use: {
-    baseURL: process.env.NVR_URL ?? 'http://127.0.0.1:18080',
+    // localhost, matching PUBLIC_URL in compose.yaml: WebAuthn refuses IP addresses.
+    baseURL: process.env.NVR_URL ?? 'http://localhost:18080',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

@@ -17,3 +17,9 @@ func JSON(w http.ResponseWriter, status int, v any) {
 func Error(w http.ResponseWriter, status int, msg string) {
 	JSON(w, status, map[string]string{"error": msg})
 }
+
+// ErrorCode writes {"error": msg, "code": code}. The web UI acts on the code
+// (for example "verify": ask the user to prove who they are first).
+func ErrorCode(w http.ResponseWriter, status int, code, msg string) {
+	JSON(w, status, map[string]string{"error": msg, "code": code})
+}

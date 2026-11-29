@@ -58,9 +58,11 @@ export type IndexStatus = {
 
 export class HttpError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string // e.g. "verify": prove who you are first
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -78,13 +80,15 @@ async function check(r: Response): Promise<Response> {
   if (r.status === 401) window.dispatchEvent(new Event(SIGNED_OUT))
   if (!r.ok) {
     let msg = `HTTP ${r.status}`
+    let code: string | undefined
     try {
-      const body = (await r.json()) as { error?: string }
+      const body = (await r.json()) as { error?: string; code?: string }
       if (body.error) msg = body.error
+      code = body.code
     } catch {
       // not JSON
     }
-    throw new HttpError(r.status, msg)
+    throw new HttpError(r.status, msg, code)
   }
   return r
 }
@@ -95,7 +99,7 @@ async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 /** POST/PUT a JSON body; resolves to the parsed reply, or null for an empty one. */
-async function sendJSON<T = unknown>(method: 'POST' | 'PUT', url: string, body?: unknown): Promise<T | null> {
+async function sendJSON<T = unknown>(method: 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<T | null> {
   const r = await check(await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) }))
   if (r.status === 204) return null
   return r.json() as Promise<T>
@@ -144,6 +148,31 @@ export const changePassword = (current: string, next: string) => sendJSON('POST'
 /** Days an unused session lasts before it's signed out. */
 export const fetchSessionDays = async (signal?: AbortSignal) => (await getJSON<{ session_days: number }>('/api/settings', signal)).session_days
 export const saveSessionDays = (days: number) => sendJSON('PUT', '/api/settings', { session_days: days })
+
+// ---------- passkeys (app lock) ----------
+
+export type Passkey = { id: number; name: string; created_ms: number; last_used_ms: number }
+export type Passkeys = {
+  available: boolean
+  reason?: string // why the app lock can't be used on this server
+  verified_until: number // Unix ms: passkeys can be added and removed until then
+  passkeys: Passkey[]
+}
+// WebAuthn options as the server sends them (see lib/webauthn.ts).
+export type CreationOptions = Parameters<typeof import('./webauthn').createPasskey>[0]
+export type RequestOptions = Parameters<typeof import('./webauthn').getPasskey>[0]
+
+export const fetchPasskeys = (signal?: AbortSignal) => getJSON<Passkeys>('/api/passkeys', signal)
+export const beginPasskey = async () => (await sendJSON<CreationOptions>('POST', '/api/passkeys/begin'))!
+export const finishPasskey = async (name: string, credential: unknown) => (await sendJSON<Passkey>('POST', '/api/passkeys/finish', { name, credential }))!
+export const removePasskey = (id: number) => sendJSON('DELETE', `/api/passkeys/${id}`)
+/** A passkey check of the signed-in user (proof for adding and removing passkeys). */
+export const beginCheck = async () => (await sendJSON<RequestOptions>('POST', '/api/unlock/begin'))!
+export const finishCheck = (answer: unknown) => sendJSON<{ verified_until: number }>('POST', '/api/unlock/finish', answer)
+/** Password mode: the password again, as proof. */
+export const verifyPassword = (password: string) => sendJSON<{ verified_until: number }>('POST', '/api/verify', { password })
+/** OIDC: sign in again at the provider, which must ask for the password or passkey even if it has a session. */
+export const reauthURL = (next: string) => `/auth/oidc/login?reauth=1&next=${encodeURIComponent(next)}`
 
 // Can this browser decode the codec? Checked once per codec.
 const playable = new Map<string, boolean>()
