@@ -94,7 +94,7 @@ func (m *Manager) Bootstrap(ctx context.Context) (string, error) {
 	if m.opts.Mode != config.AuthPassword {
 		return "", nil
 	}
-	n, err := m.opts.Store.CountUsers(ctx)
+	n, err := m.opts.Store.CountLocalUsers(ctx)
 	if err != nil || n > 0 {
 		return "", err
 	}
@@ -102,7 +102,7 @@ func (m *Manager) Bootstrap(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := m.opts.Store.CreateUser(ctx, AdminUser, hash, m.now().UnixMilli()); err != nil {
+	if _, err := m.opts.Store.CreateUser(ctx, AdminUser, hash, m.now().UnixMilli()); err != nil {
 		return "", err
 	}
 	return pw, nil
@@ -117,12 +117,16 @@ func ResetPassword(ctx context.Context, st *store.Store, username string, now ti
 	}
 	err = st.SetPassword(ctx, username, hash)
 	if errors.Is(err, store.ErrNotFound) {
-		err = st.CreateUser(ctx, username, hash, now.UnixMilli())
+		_, err = st.CreateUser(ctx, username, hash, now.UnixMilli())
 	}
 	if err != nil {
 		return "", err
 	}
-	_, err = st.DeleteOtherSessions(ctx, username, "")
+	u, err := st.UserByName(ctx, username)
+	if err != nil {
+		return "", err
+	}
+	_, err = st.DeleteOtherSessions(ctx, u.ID, "")
 	return pw, err
 }
 
@@ -150,6 +154,7 @@ func newPassword() (string, string, error) {
 type ctxKey struct{}
 
 type identity struct {
+	userID    int64
 	user      string
 	tokenHash string
 }
@@ -192,8 +197,8 @@ func (m *Manager) clearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: m.secure(r), SameSite: http.SameSiteLaxMode})
 }
 
-// startSession signs user in on this browser.
-func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, user string) error {
+// startSession signs a user in on this browser.
+func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID int64, user string) error {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return err
@@ -202,7 +207,7 @@ func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, user stri
 	now := m.now()
 	expires := now.Add(time.Duration(m.sessionDays(r.Context())) * 24 * time.Hour)
 	err := m.opts.Store.CreateSession(r.Context(), store.Session{
-		TokenHash: hashToken(token), Username: user, CreatedMS: now.UnixMilli(), SeenMS: now.UnixMilli(), ExpiresMS: expires.UnixMilli(),
+		TokenHash: hashToken(token), UserID: userID, Username: user, CreatedMS: now.UnixMilli(), SeenMS: now.UnixMilli(), ExpiresMS: expires.UnixMilli(),
 	})
 	if err != nil {
 		return err
@@ -228,13 +233,21 @@ func (m *Manager) current(w http.ResponseWriter, r *http.Request) (identity, boo
 		}
 		return identity{}, false
 	}
+	if s.UserID == 0 {
+		// Started before every user had a users row (an OIDC session from an
+		// older version). Signing in again creates the row.
+		if err := m.opts.Store.DeleteSession(r.Context(), h); err != nil {
+			slog.Warn("sign-out of an old session failed", "err", err)
+		}
+		return identity{}, false
+	}
 	if now.Sub(time.UnixMilli(s.SeenMS)) >= touchEvery {
 		expires := now.Add(time.Duration(m.sessionDays(r.Context())) * 24 * time.Hour)
 		if err := m.opts.Store.TouchSession(r.Context(), h, now.UnixMilli(), expires.UnixMilli()); err == nil {
 			m.setCookie(w, r, c.Value, expires)
 		}
 	}
-	return identity{user: s.Username, tokenHash: h}, true
+	return identity{userID: s.UserID, user: s.Username, tokenHash: h}, true
 }
 
 // openAPI lists API endpoints that work without signing in. Everything else
@@ -343,7 +356,7 @@ func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.limit.reset(key)
-	if err := m.startSession(w, r, u.Username); err != nil {
+	if err := m.startSession(w, r, u.ID, u.Username); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -421,7 +434,7 @@ func (m *Manager) changePassword(w http.ResponseWriter, r *http.Request) {
 		err = m.opts.Store.SetPassword(r.Context(), u.Username, string(hash))
 	}
 	if err == nil {
-		_, err = m.opts.Store.DeleteOtherSessions(r.Context(), u.Username, id.tokenHash)
+		_, err = m.opts.Store.DeleteOtherSessions(r.Context(), u.ID, id.tokenHash)
 	}
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
@@ -433,7 +446,7 @@ func (m *Manager) changePassword(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) signOutOthers(w http.ResponseWriter, r *http.Request) {
 	id, _ := r.Context().Value(ctxKey{}).(identity)
-	n, err := m.opts.Store.DeleteOtherSessions(r.Context(), "", id.tokenHash)
+	n, err := m.opts.Store.DeleteOtherSessions(r.Context(), 0, id.tokenHash)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
 		return

@@ -13,8 +13,14 @@ import (
 //	docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=test postgres:17-alpine
 //	NVR_TEST_POSTGRES_URL=postgres://postgres:test@localhost:55432/postgres?sslmode=disable go test ./internal/store
 func backends(t *testing.T, fn func(t *testing.T, s *Store)) {
+	backendsAt(t, 0, fn)
+}
+
+// backendsAt is backends with the schema migrated only up to version upTo
+// (0: all), for testing a migration against data written before it.
+func backendsAt(t *testing.T, upTo int, fn func(t *testing.T, s *Store)) {
 	t.Run("sqlite", func(t *testing.T) {
-		s, err := Open(context.Background(), "", t.TempDir())
+		s, err := open(context.Background(), "", t.TempDir(), upTo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +42,7 @@ func backends(t *testing.T, fn func(t *testing.T, s *Store)) {
 			}
 		}
 		s.Close()
-		if s, err = Open(context.Background(), url, ""); err != nil {
+		if s, err = open(context.Background(), url, "", upTo); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })

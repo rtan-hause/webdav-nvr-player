@@ -410,4 +410,51 @@ func TestOIDCSignIn(t *testing.T) {
 	if code, _ := r.do(t, "POST", "/api/password", map[string]string{"current": "a", "new": "bbbbbbbbbbbb"}); code != 404 {
 		t.Fatalf("password change with OIDC: %d", code)
 	}
+
+	// The user got a users row keyed on the provider and subject, and signing
+	// in again (as from another device) finds the same one.
+	first := sessionUser(t, r)
+	r.client.Jar, _ = cookiejar.New(nil)
+	follow(signIn("/"))
+	if second := sessionUser(t, r); first == 0 || second != first {
+		t.Fatalf("user ids: first %d, second %d", first, second)
+	}
+	id, err := r.st.UpsertOIDCUser(context.Background(), idp.srv.URL, "user-123", "richard@example.com", 0)
+	if err != nil || id != first {
+		t.Fatalf("users row for (issuer, sub) = %d, %v; want %d", id, err, first)
+	}
+}
+
+// sessionUser returns the users row id of the rig client's session.
+func sessionUser(t *testing.T, r *rig) int64 {
+	t.Helper()
+	u, _ := url.Parse(r.srv.URL)
+	for _, c := range r.client.Jar.Cookies(u) {
+		if c.Name == cookieName {
+			s, err := r.st.SessionByHash(context.Background(), hashToken(c.Value), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s.UserID
+		}
+	}
+	t.Fatal("no session cookie")
+	return 0
+}
+
+func TestSessionWithoutUserIsSignedOut(t *testing.T) {
+	r := newRig(t, Options{Mode: config.AuthOIDC, OIDC: config.OIDC{Issuer: "https://auth.example.com", ClientID: "nvr"}})
+	// A session from before OIDC users had rows: no user id.
+	now := r.clk.now().UnixMilli()
+	if err := r.st.CreateSession(context.Background(), store.Session{TokenHash: hashToken("old"), Username: "richard@example.com", CreatedMS: now, SeenMS: now, ExpiresMS: now + 3600_000}); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(r.srv.URL)
+	r.client.Jar.SetCookies(u, []*http.Cookie{{Name: cookieName, Value: "old"}})
+	if code, _ := r.do(t, "GET", "/api/clips", nil); code != 401 {
+		t.Fatalf("old session: %d", code)
+	}
+	if _, err := r.st.SessionByHash(context.Background(), hashToken("old"), now); err == nil {
+		t.Fatal("the old session should be deleted")
+	}
 }
