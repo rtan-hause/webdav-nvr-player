@@ -5,7 +5,7 @@ IMAGE ?= webdav-nvr-player:dev
 # web/node_modules can contain stray Go packages, so never use ./...
 GOPKGS := ./cmd/... ./internal/...
 
-.PHONY: all web build test lint e2e run dev reset-password docker clean
+.PHONY: all web icons build test lint e2e run dev reset-password docker clean
 
 all: web build
 
@@ -17,6 +17,11 @@ web: web/node_modules
 web/node_modules: web/package.json web/package-lock.json
 	cd web && npm ci
 	@touch $@
+
+## icons: redraw the app icons in web/public from web/icons/camera.svg (uses e2e's Playwright Chromium)
+icons:
+	cd e2e && npm ci --no-audit --no-fund && npx playwright install chromium
+	node web/icons/render-icons.mjs
 
 ## build: compile bin/nvr with whatever UI is currently in internal/webui/dist
 build:

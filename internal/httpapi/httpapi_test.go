@@ -11,8 +11,9 @@ import (
 
 func testUI() fstest.MapFS {
 	return fstest.MapFS{
-		"index.html":       {Data: []byte("<!doctype html><title>nvr</title>")},
-		"assets/app-1a.js": {Data: []byte("console.log(1)")},
+		"index.html":           {Data: []byte("<!doctype html><title>nvr</title>")},
+		"assets/app-1a.js":     {Data: []byte("console.log(1)")},
+		"manifest.webmanifest": {Data: []byte(`{"name":"NVR"}`)},
 	}
 }
 
@@ -78,6 +79,16 @@ func TestSPAFallbackAndAssets(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatal("fingerprinted assets should be cached as immutable")
+	}
+}
+
+func TestManifestContentType(t *testing.T) {
+	rec := get(t, New(Options{UI: testUI()}), "/manifest.webmanifest")
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"name":"NVR"}` {
+		t.Fatalf("manifest: %d %q", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/manifest+json" {
+		t.Fatalf("manifest Content-Type = %q", ct)
 	}
 }
 
