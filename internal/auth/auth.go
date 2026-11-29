@@ -161,10 +161,13 @@ func newPassword() (string, string, error) {
 type ctxKey struct{}
 
 type identity struct {
-	userID     int64
-	user       string
-	tokenHash  string
-	verifiedMS int64
+	userID        int64
+	user          string
+	tokenHash     string
+	verifiedMS    int64
+	unlockedUntil int64
+	lockMinutes   int
+	lockEnabled   bool
 }
 
 // User returns the signed-in user for a request that went through Protect ("" with AUTH=none).
@@ -221,9 +224,11 @@ func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID in
 	token := base64.RawURLEncoding.EncodeToString(b)
 	now := m.now()
 	expires := now.Add(time.Duration(m.sessionDays(r.Context())) * 24 * time.Hour)
-	x := store.Session{TokenHash: hashToken(token), UserID: userID, Username: user, CreatedMS: now.UnixMilli(), SeenMS: now.UnixMilli(), ExpiresMS: expires.UnixMilli()}
+	x := store.Session{TokenHash: hashToken(token), UserID: userID, Username: user, CreatedMS: now.UnixMilli(), SeenMS: now.UnixMilli(), ExpiresMS: expires.UnixMilli(), LockMinutes: DefaultLockMinutes}
 	if verified {
+		// Proof of who it is also unlocks the app lock; a silent sign-in starts locked.
 		x.VerifiedMS = now.UnixMilli()
+		x.UnlockedUntilMS = unlockedUntil(DefaultLockMinutes, now)
 	}
 	err := m.opts.Store.CreateSession(r.Context(), x)
 	if err != nil {
@@ -264,7 +269,7 @@ func (m *Manager) current(w http.ResponseWriter, r *http.Request) (identity, boo
 			m.setCookie(w, r, c.Value, expires)
 		}
 	}
-	return identity{userID: s.UserID, user: s.Username, tokenHash: h, verifiedMS: s.VerifiedMS}, true
+	return identity{userID: s.UserID, user: s.Username, tokenHash: h, verifiedMS: s.VerifiedMS, unlockedUntil: s.UnlockedUntilMS, lockMinutes: s.LockMinutes, lockEnabled: s.LockEnabled}, true
 }
 
 // openAPI lists API endpoints that work without signing in. Everything else
@@ -293,6 +298,10 @@ func (m *Manager) Protect(next http.Handler) http.Handler {
 			httpx.Error(w, http.StatusUnauthorized, "sign in to continue")
 			return
 		}
+		if m.locked(id) && !openWhileLocked[r.Method+" "+r.URL.Path] {
+			httpx.ErrorCode(w, http.StatusUnauthorized, "locked", "Unlock to continue.")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 	})
 }
@@ -309,6 +318,7 @@ func (m *Manager) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/password", m.changePassword)
 	mux.HandleFunc("POST /api/sessions/sign-out-others", m.signOutOthers)
 	m.passkeyRoutes(mux)
+	m.lockRoutes(mux)
 	if m.oidc != nil {
 		mux.HandleFunc("GET /auth/oidc/login", m.oidcLogin)
 		mux.HandleFunc("GET /auth/oidc/callback", m.oidcCallback)
@@ -320,6 +330,11 @@ type statusJSON struct {
 	SignedIn bool            `json:"signed_in"`
 	User     string          `json:"user,omitempty"`
 	Provider string          `json:"provider,omitempty"` // OIDC button label
+
+	// App lock, for a signed-in user who has passkeys (and a server where it's on).
+	LockEnabled bool `json:"lock_enabled,omitempty"`
+	Locked      bool `json:"locked,omitempty"`
+	LockMinutes int  `json:"lock_minutes,omitempty"` // 0 (left out): only when signing in
 }
 
 func (m *Manager) status(w http.ResponseWriter, r *http.Request) {
@@ -330,6 +345,9 @@ func (m *Manager) status(w http.ResponseWriter, r *http.Request) {
 	default:
 		if id, ok := m.current(w, r); ok {
 			out.SignedIn, out.User = true, id.user
+			if m.wa != nil && id.lockEnabled {
+				out.LockEnabled, out.Locked, out.LockMinutes = true, m.locked(id), id.lockMinutes
+			}
 		}
 		if m.oidc != nil {
 			out.Provider = m.opts.OIDC.Name
