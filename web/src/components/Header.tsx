@@ -63,6 +63,16 @@ function DayNav() {
   const icon = 'grid size-9 place-items-center rounded-lg text-text hover:bg-ink-2 focus-visible:outline-2 focus-visible:outline-sodium disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent'
   return (
     <div className="ml-auto flex items-center gap-0.5">
+      {/* Back to today from any earlier day; it stays in place (disabled) on today so the arrows don't shift. */}
+      <button
+        type="button"
+        title="Go to today"
+        disabled={date === today}
+        onClick={() => goToDay(today)}
+        className="mr-1 rounded-full border border-line bg-ink-2 px-3 py-1.5 font-display text-[13px] font-semibold tracking-[0.08em] uppercase hover:border-sodium hover:text-sodium focus-visible:outline-2 focus-visible:outline-sodium disabled:cursor-default disabled:opacity-30 disabled:hover:border-line disabled:hover:text-text"
+      >
+        Today
+      </button>
       <button type="button" className={icon} aria-label="Previous day with recordings" disabled={!prev} onClick={() => prev && goToDay(prev)}>
         <Icon.ChevronLeft />
       </button>
