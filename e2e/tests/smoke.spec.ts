@@ -74,6 +74,30 @@ test('serves clips, thumbnails and playable streams', async ({ request }) => {
   }
 })
 
+test('downloads a whole clip, or a section cut by ffmpeg', async ({ request }) => {
+  await signIn(request)
+  const cameras: Camera[] = await (await request.get('/api/cameras')).json()
+  const driveway = cameras.find((c) => c.name === 'Driveway')!
+  const { clips }: { clips: Clip[] } = await (await request.get(`/api/clips?from=${dayFrom}&to=${dayTo}`)).json()
+  const clip = clips.find((c) => c.camera_id === driveway.id)!
+
+  const whole = await request.get(`/api/clips/${clip.id}/download`)
+  expect(whole.status(), await whole.text()).toBe(200)
+  expect(whole.headers()['content-disposition']).toBe('attachment; filename=Driveway_2026-01-15_10-00-30.mp4')
+  const wholeSize = (await whole.body()).length
+
+  // The fragmented upload, read by the image's ffmpeg through the loopback raw link.
+  const part = await request.get(`/api/clips/${clip.id}/download?start=1.5&end=4.5`)
+  expect(part.status(), await part.text()).toBe(200)
+  expect(part.headers()['content-type']).toBe('video/mp4')
+  expect(part.headers()['content-disposition']).toBe('attachment; filename=Driveway_2026-01-15_10-00-31.mp4')
+  const body = await part.body()
+  expect(body.toString('latin1', 4, 8), 'an MP4').toBe('ftyp')
+  expect(body.toString('latin1', 0, 4096).indexOf('moov'), 'index up front').toBeGreaterThan(0)
+  expect(body.length).toBeGreaterThan(1000)
+  expect(body.length).toBeLessThan(wholeSize)
+})
+
 test('signs in and plays the newest clip in the browser', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))

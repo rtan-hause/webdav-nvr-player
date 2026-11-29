@@ -24,6 +24,9 @@ export function ControlBar({ onSkip, touchShown }: { onSkip: (side: Skip['side']
   const clip = useStore(app, (s) => shownClip(s))
   // Position in the clip, to a tenth of a second so the bar doesn't re-render every frame.
   const pos = useStore(app, (s) => (clip ? Math.round((s.t - clip.start) / 100) / 10 : 0))
+  // The section picked in the download panel, when it's of this clip: shown on the scrub bar.
+  const cut = useStore(app, (s) => (s.cut && s.cut.clip.id === clip?.id ? s.cut : null))
+  const picking = useStore(app, (s) => s.cut !== null)
   const [menu, setMenu] = useState(false)
   const rateBox = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
@@ -38,7 +41,7 @@ export function ControlBar({ onSkip, touchShown }: { onSkip: (side: Skip['side']
   }, [menu])
 
   const dur = clip ? (clip.end - clip.start) / 1000 : 0
-  const forced = !playing || scrubbing || menu
+  const forced = !playing || scrubbing || menu || picking
   const show = forced || (!idle && touchShown)
   // The bar lives in a pointer-events-none overlay, so it opts back in only while it can be seen or hovered.
   const visibility = show ? 'pointer-events-auto opacity-100' : idle ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-0 pointer-coarse:pointer-events-none group-hover:opacity-100'
@@ -53,28 +56,36 @@ export function ControlBar({ onSkip, touchShown }: { onSkip: (side: Skip['side']
     <div
       className={`control-bar @container absolute inset-x-0 bottom-0 grid gap-1 bg-linear-to-t from-ink-0/90 via-ink-0/50 to-transparent px-3 pt-10 pb-2 transition-opacity duration-200 motion-reduce:transition-none ${visibility}`}
     >
-      <input
-        type="range"
-        aria-label="Position in clip"
-        min={0}
-        max={dur}
-        step="any"
-        disabled={!clip}
-        value={Math.min(pos, dur)}
-        onPointerDown={() => {
-          dragging.current = true
-        }}
-        onPointerUp={stopDrag}
-        onPointerCancel={stopDrag}
-        onBlur={stopDrag}
-        onChange={(e) => {
-          if (!clip) return
-          const t = clip.start + Number(e.target.value) * 1000
-          if (dragging.current) scrubTo(t)
-          else seekTo(t) // keyboard
-        }}
-        className="h-4 w-full cursor-pointer accent-sodium disabled:cursor-default disabled:opacity-40"
-      />
+      <div className="relative grid">
+        {cut && dur > 0 && (
+          // A strip just under the track, inset by the thumb's radius as the browser draws the track's ends that far in.
+          <div aria-hidden className="pointer-events-none absolute inset-x-2 top-[calc(50%+5px)] h-[3px]">
+            <div className="absolute inset-y-0 rounded-full bg-clip-hi" style={{ left: `${(cut.start / dur) * 100}%`, width: `${((cut.end - cut.start) / dur) * 100}%` }} />
+          </div>
+        )}
+        <input
+          type="range"
+          aria-label="Position in clip"
+          min={0}
+          max={dur}
+          step="any"
+          disabled={!clip}
+          value={Math.min(pos, dur)}
+          onPointerDown={() => {
+            dragging.current = true
+          }}
+          onPointerUp={stopDrag}
+          onPointerCancel={stopDrag}
+          onBlur={stopDrag}
+          onChange={(e) => {
+            if (!clip) return
+            const t = clip.start + Number(e.target.value) * 1000
+            if (dragging.current) scrubTo(t)
+            else seekTo(t) // keyboard
+          }}
+          className="relative h-4 w-full cursor-pointer accent-sodium disabled:cursor-default disabled:opacity-40"
+        />
+      </div>
       <div className="flex items-center gap-0.5 @md:gap-1">
         <BarButton label={playing ? 'Pause (space)' : 'Play (space)'} onClick={togglePlay}>
           {playing ? <Icon.Pause /> : <Icon.Play />}

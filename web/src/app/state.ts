@@ -10,7 +10,7 @@ import type { Span } from '../lib/time'
 //
 // This module holds the state, where it starts, and selectors. The actions
 // that change it live beside it: view (zoom and pan), playhead, days (loading
-// and moving between days, boot), prefs, theater and url.
+// and moving between days, boot), prefs, theater, url and download.
 
 export type DayData = {
   date: string // YYYY-MM-DD in the camera time zone
@@ -20,6 +20,9 @@ export type DayData = {
   spans: Map<number, Span[]> // clips merged where they touch
   snaps: Map<number, number[]> // unpaired snapshot times
 }
+
+/** A section of one clip picked for download, in seconds into the clip. */
+export type Cut = { clip: Clip; start: number; end: number; busy: boolean }
 
 export type AppState = {
   tz: string
@@ -46,6 +49,7 @@ export type AppState = {
   layout: 'split' | 'theater'
   drawer: boolean // clip list drawer in theater mode
   idle: boolean // no pointer or key activity for a while
+  cut: Cut | null // download panel open: the section being picked
   toast: { msg: string; id: number } | null
 
   // Written by the playback engine.
@@ -84,6 +88,7 @@ export const app = createStore<AppState>({
   layout: 'split',
   drawer: false,
   idle: false,
+  cut: null,
   toast: null,
   shown: null,
   slot: 0,

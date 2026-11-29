@@ -1,5 +1,7 @@
 // Types and fetchers for the Go API (internal/httpapi).
 
+import { filenameFrom } from './download'
+
 export type Camera = { id: number; name: string; channel: string }
 
 export type Clip = {
@@ -105,6 +107,13 @@ export const isAbort = (e: unknown) => e instanceof DOMException && e.name === '
 
 export const streamURL = (id: number) => `/api/clips/${id}/stream`
 export const thumbURL = (id: number) => `/api/clips/${id}/thumb`
+
+/** Download a clip, or just the section [start, end] (seconds into it): the file and the name the server gave it. */
+export async function fetchDownload(id: number, section?: { start: number; end: number }, signal?: AbortSignal): Promise<{ blob: Blob; name: string }> {
+  const q = section ? `?start=${section.start.toFixed(3)}&end=${section.end.toFixed(3)}` : ''
+  const r = await check(await fetch(`/api/clips/${id}/download${q}`, { signal }))
+  return { blob: await r.blob(), name: filenameFrom(r.headers.get('Content-Disposition')) ?? `clip-${id}.mp4` }
+}
 
 export const fetchCameras = (signal?: AbortSignal) => getJSON<Camera[]>('/api/cameras', signal)
 

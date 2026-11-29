@@ -11,6 +11,7 @@ Also this app is entirely vibecoded, use at your own risk.
 - Continuous day timeline with one lane per camera, zoom, drag-to-pan, and a playhead that scrubs across clips
 - HEVC and H.264 passthrough (no transcoding); fragmented MP4 uploads are served as regular MP4 on the fly so browsers can seek
 - Thumbnails from the camera's own snapshots, with an ffmpeg fallback
+- Download a clip, or just part of it (start and end typed or marked at the playhead); ffmpeg cuts the section without re-encoding
 - New clips indexed as soon as the upload finishes (webhook), with periodic rescans as a safety net
 - SQLite by default, Postgres optional
 - Theater mode and a phone layout
