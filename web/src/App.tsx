@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import './app/app.css'
 import { boot, type Boot, jumpToLatest, refresh } from './app/days'
+import { closeCut, markCut } from './app/download'
 import { jumpClip, selectCamera, skip, togglePlay } from './app/playhead'
 import { stepRate, toggleMute } from './app/prefs'
 import { app } from './app/state'
@@ -188,8 +189,14 @@ function Player() {
         case '_':
           zoomStep(-1)
           break
+        case 'i':
+        case 'o':
+          if (!s.cut) return
+          markCut(e.key === 'i' ? 'start' : 'end')
+          break
         case 'Escape':
-          if (s.drawer) app.set({ drawer: false })
+          if (s.cut) closeCut()
+          else if (s.drawer) app.set({ drawer: false })
           else if (s.layout === 'theater') exitTheater()
           else return
           break

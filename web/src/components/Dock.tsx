@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { goToTime, jumpToLatest } from '../app/days'
+import { toggleCut } from '../app/download'
 import { jumpClip, togglePlay } from '../app/playhead'
 import { app, cameraName, clipAtPlayhead } from '../app/state'
 import { zoomStep } from '../app/view'
 import { loadSetting, saveSetting } from '../lib/storage'
 import { useStore } from '../lib/store'
 import { dateOf, fmtTime } from '../lib/time'
+import { CutPanel } from './CutPanel'
 import { Icon } from './Icon'
 import { Timeline } from './timeline/Timeline'
 import { LANE_H, MAX_LANE, MIN_LANE, timelineHeight } from './timeline/geometry'
 
 // Under the video: clip transport, the wall-clock time at the playhead, jumps
-// to a date and time or to the newest recording, zoom, and the day timeline.
+// to a date and time or to the newest recording, download, zoom, and the day
+// timeline (with the download panel above it while that's open).
 
 const pill =
   'rounded-full border border-line bg-ink-2 px-3 py-1.5 font-display text-[13px] font-semibold tracking-[0.08em] uppercase hover:border-sodium hover:text-sodium focus-visible:outline-2 focus-visible:outline-sodium aria-expanded:border-sodium aria-expanded:text-sodium'
@@ -30,6 +33,7 @@ export function Dock() {
   const theater = useStore(app, (s) => s.layout === 'theater')
   const drawer = useStore(app, (s) => s.drawer)
   const cameras = useStore(app, (s) => s.cameras.length)
+  const cutOpen = useStore(app, (s) => s.cut !== null)
 
   const icon = 'grid size-9 place-items-center rounded-lg text-text hover:bg-ink-2 focus-visible:outline-2 focus-visible:outline-sodium'
   return (
@@ -61,6 +65,16 @@ export function Dock() {
           <button type="button" title="Go to the newest recording (End)" onClick={() => void jumpToLatest()} className={pill}>
             Latest
           </button>
+          <button
+            type="button"
+            aria-label="Download clip"
+            title="Download this clip, or part of it"
+            aria-expanded={cutOpen}
+            onClick={toggleCut}
+            className="grid size-[34px] place-items-center rounded-full border border-line bg-ink-2 hover:border-sodium hover:text-sodium focus-visible:outline-2 focus-visible:outline-sodium aria-expanded:border-sodium aria-expanded:text-sodium"
+          >
+            <Icon.Download />
+          </button>
           <div className="inline-flex items-center rounded-full border border-line bg-ink-1">
             <button type="button" className="grid size-8 place-items-center rounded-full text-lg font-semibold hover:bg-ink-2 focus-visible:outline-2 focus-visible:outline-sodium" aria-label="Zoom out (−)" title="Zoom out (−)" onClick={() => zoomStep(-1)}>
               −
@@ -84,6 +98,7 @@ export function Dock() {
           )}
         </div>
       </div>
+      <CutPanel />
       <ResizableTimeline cameras={cameras} />
     </>
   )

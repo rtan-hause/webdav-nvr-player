@@ -123,6 +123,13 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	a.serveClip(w, r, c, "")
+}
+
+// serveClip serves the whole of clip c as the player plays it: remuxed when
+// fragmented, otherwise passed through. A non-empty disposition is sent as
+// Content-Disposition with the video (for downloads).
+func (a *api) serveClip(w http.ResponseWriter, r *http.Request, c store.Clip, disposition string) {
 	rx, err := a.remuxFor(r.Context(), c)
 	switch {
 	case err != nil && r.Context().Err() != nil:
@@ -134,7 +141,11 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("stream failed", "path", c.Path, "err", err)
 		httpx.Error(w, http.StatusBadGateway, "couldn't read this recording from the server")
 		return
-	case rx == nil:
+	}
+	if disposition != "" {
+		w.Header().Set("Content-Disposition", disposition)
+	}
+	if rx == nil {
 		a.proxy(w, r, c.Path)
 		return
 	}

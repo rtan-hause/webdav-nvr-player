@@ -90,6 +90,11 @@ export const Icon = {
       <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
     </svg>
   ),
+  Download: () => (
+    <svg {...small}>
+      <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />
+    </svg>
+  ),
   Settings: () => (
     <svg {...small}>
       <circle cx="12" cy="12" r="3" />

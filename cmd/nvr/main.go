@@ -137,23 +137,24 @@ func run() error {
 			return err
 		}
 		if _, err := exec.LookPath(cfg.FFmpeg); err != nil {
-			slog.Warn("ffmpeg not found; clips without a camera snapshot won't get thumbnails", "ffmpeg", cfg.FFmpeg)
+			slog.Warn("ffmpeg not found; clips without a camera snapshot won't get thumbnails, and only whole clips can be downloaded", "ffmpeg", cfg.FFmpeg)
 		}
 
 		signer := signedurl.New()
 		port := ln.Addr().(*net.TCPAddr).Port
+		rawURL := func(p string) string {
+			return fmt.Sprintf("http://127.0.0.1:%d/internal/raw/%s", port, signer.Sign(p, time.Now().Add(10*time.Minute)))
+		}
 		tm := &thumbs.Maker{Dir: cfg.DataDir, FFmpeg: cfg.FFmpeg}
 		ing = ingest.New(ingest.Options{
 			Store: st, Source: client, Profile: prof, Location: cfg.CameraTZ, Thumbs: tm,
-			FrameURL: func(p string) string {
-				return fmt.Sprintf("http://127.0.0.1:%d/internal/raw/%s", port, signer.Sign(p, time.Now().Add(10*time.Minute)))
-			},
-			Workers: cfg.Workers, RecentEvery: cfg.ScanEvery, FullEvery: cfg.FullScanEvery,
+			FrameURL: rawURL, Workers: cfg.Workers, RecentEvery: cfg.ScanEvery, FullEvery: cfg.FullScanEvery,
 		})
 		opts.Source = sourceCheck(client, cfg)
 		opts.Index = &httpapi.Index{
 			Store: st, Ingest: ing, Source: client, Thumbs: tm, Signer: signer,
 			Location: cfg.CameraTZ, IngestSecret: cfg.IngestSecret,
+			RawURL: rawURL, FFmpeg: cfg.FFmpeg,
 		}
 		slog.Info("index ready", "database", st.Dialect(), "profile", prof.ID(), "camera_tz", cfg.CameraTZ.String(), "webhook", cfg.IngestSecret != "")
 	} else {

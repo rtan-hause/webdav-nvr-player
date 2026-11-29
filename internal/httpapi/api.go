@@ -23,7 +23,7 @@ import (
 	"github.com/rtan-hause/webdav-nvr-player/internal/thumbs"
 )
 
-// Index is everything the clip API needs. All fields are required.
+// Index is everything the clip API needs. All fields are required unless noted.
 type Index struct {
 	Store    *store.Store
 	Ingest   Ingester
@@ -33,6 +33,10 @@ type Index struct {
 	Location *time.Location // camera time zone, for day boundaries
 	// IngestSecret protects POST /api/ingest and /api/rescan. Empty disables both.
 	IngestSecret string
+	// RawURL links ffmpeg to a recording through /internal/raw. Optional:
+	// without it only whole clips can be downloaded.
+	RawURL func(relPath string) string
+	FFmpeg string // ffmpeg binary for cutting clips; empty means "ffmpeg"
 }
 
 // Ingester is the part of *ingest.Ingester the API uses.
@@ -61,6 +65,7 @@ func (a *api) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/clips/{id}/thumb", a.thumb)
 	mux.HandleFunc("GET /api/clips/{id}/stream", a.stream)
 	mux.HandleFunc("HEAD /api/clips/{id}/stream", a.stream)
+	mux.HandleFunc("GET /api/clips/{id}/download", a.download)
 	mux.HandleFunc("GET /api/days", a.days)
 	mux.HandleFunc("POST /api/ingest", a.ingest)
 	mux.HandleFunc("POST /api/rescan", a.rescan)
