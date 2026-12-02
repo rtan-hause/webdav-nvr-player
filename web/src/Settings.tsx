@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import {
+  AUTH_CHANGED,
   beginCheck,
   beginPasskey,
   changePassword,
@@ -9,15 +10,20 @@ import {
   finishPasskey,
   HttpError,
   isAbort,
+  LOCK_CHOICES,
+  lockNow,
   logout,
   logoutOthers,
   reauthURL,
   removePasskey,
   saveSessionDays,
+  setLockMinutes,
   verifyPassword,
   type AuthStatus,
   type Passkeys,
 } from './lib/api'
+import { relock } from './app/lock'
+import { usePrepared } from './lib/usePrepared'
 import { createPasskey, deviceName, getPasskey, passkeyError, supported } from './lib/webauthn'
 
 // Settings (#/settings): how long sessions last, the app lock's passkeys, the
@@ -232,38 +238,8 @@ function Password({ user }: { user: string }) {
 
 // ---------- app lock: passkeys ----------
 
-const PREPARE_EVERY = 90_000 // the server keeps a WebAuthn challenge for 2 minutes
-
-/**
- * Fetches WebAuthn options ahead of the tap that uses them, because Safari
- * only allows create() and get() straight from a tap. take() hands them over
- * once (fetching them then if none are ready, which is fine in Chrome).
- */
-function usePrepared<T>(enabled: boolean, fetcher: () => Promise<T>) {
-  const ready = useRef<{ value: T; at: number } | null>(null)
-  useEffect(() => {
-    ready.current = null
-    if (!enabled) return
-    let live = true
-    const load = () =>
-      fetcher()
-        .then((value) => {
-          if (live) ready.current = { value, at: Date.now() }
-        })
-        .catch(() => {})
-    void load()
-    const timer = window.setInterval(load, PREPARE_EVERY)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
-  }, [enabled, fetcher])
-  return useCallback(() => {
-    const r = ready.current
-    ready.current = null
-    return r && Date.now() - r.at < PREPARE_EVERY + 15_000 ? Promise.resolve(r.value) : fetcher()
-  }, [fetcher])
-}
+const lockText = (m: number) => (m === 0 ? 'Only when signing in' : m < 60 ? `After ${m} minute${m === 1 ? '' : 's'} away` : `After ${m / 60} hour${m === 60 ? '' : 's'} away`)
+const authChanged = () => window.dispatchEvent(new Event(AUTH_CHANGED))
 
 const dateText = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -325,14 +301,32 @@ function AppLock({ auth }: { auth: AuthStatus }) {
     run(async () => {
       const credential = await createPasskey(await takeCreation())
       await finishPasskey(name, credential)
+      authChanged()
       return 'Passkey added. This device can now unlock the app with your fingerprint or face.'
     })
   const remove = (id: number, label: string) => {
     if (!window.confirm(`Remove the passkey “${label}”? That device won’t be able to unlock the app with it any more.`)) return
     void run(async () => {
       await removePasskey(id)
+      authChanged()
       return `Removed “${label}”.`
     })
+  }
+  const changeLockTime = (minutes: number) =>
+    run(async () => {
+      await setLockMinutes(minutes)
+      authChanged()
+      return minutes === 0 ? 'Saved. This device locks only when signing in, or with Lock now.' : `Saved. This device locks after ${lockText(minutes).slice(6)}.`
+    })
+  const lockThisDevice = async () => {
+    setBusy(true)
+    try {
+      await lockNow()
+      relock()
+    } catch (e) {
+      setNote({ tone: 'bad', text: errorText(e) })
+      setBusy(false)
+    }
   }
   const confirmWithPasskey = () =>
     run(async () => {
@@ -356,7 +350,10 @@ function AppLock({ auth }: { auth: AuthStatus }) {
         <p className="max-w-[60ch] text-muted">{list.reason}</p>
       ) : (
         <>
-          <p className="max-w-[60ch] text-muted">Unlock the app with your fingerprint or face, using a passkey saved on your phone or computer.</p>
+          <p className="max-w-[60ch] text-muted">
+            Once you add a passkey, the app locks on every device you’re signed in on after it’s been out of sight for a while, and opens again with your fingerprint or face. Another device can
+            unlock with a passkey of its own, your phone, or by signing in again.
+          </p>
           {list.passkeys.length > 0 && (
             <ul className="grid gap-2" aria-label="Passkeys">
               {list.passkeys.map((p) => (
@@ -371,6 +368,29 @@ function AppLock({ auth }: { auth: AuthStatus }) {
                 </li>
               ))}
             </ul>
+          )}
+          {auth.lock_enabled && (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <label className="flex flex-wrap items-center gap-3">
+                <span className="text-muted">Lock this device</span>
+                <select
+                  id="lock-minutes"
+                  value={auth.lock_minutes ?? 0}
+                  disabled={busy}
+                  onChange={(e) => void changeLockTime(Number(e.target.value))}
+                  className="rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-text [color-scheme:dark] focus-visible:border-sodium focus-visible:outline-none"
+                >
+                  {LOCK_CHOICES.map((m) => (
+                    <option key={m} value={m}>
+                      {lockText(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className={button} disabled={busy} onClick={lockThisDevice}>
+                Lock now
+              </button>
+            </div>
           )}
           {!supported() ? (
             <p className="text-muted">This browser can’t use passkeys.</p>

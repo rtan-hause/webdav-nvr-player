@@ -71,13 +71,20 @@ export type AuthStatus = {
   signed_in: boolean
   user?: string
   provider?: string // OIDC button label
+  // App lock: only for a user with passkeys, on a server where the lock is on.
+  lock_enabled?: boolean
+  locked?: boolean
+  lock_minutes?: number // missing or 0: only when signing in
 }
 
 /** Fired when the server says the session is gone; the app shows the sign-in page. */
 export const SIGNED_OUT = 'nvr:signed-out'
+/** Fired when the server says the app is locked; the app shows the Unlock screen. */
+export const LOCKED = 'nvr:locked'
+/** Fire after changing something /api/auth reports (passkeys, lock time), so the app reloads it. */
+export const AUTH_CHANGED = 'nvr:auth-changed'
 
 async function check(r: Response): Promise<Response> {
-  if (r.status === 401) window.dispatchEvent(new Event(SIGNED_OUT))
   if (!r.ok) {
     let msg = `HTTP ${r.status}`
     let code: string | undefined
@@ -88,6 +95,7 @@ async function check(r: Response): Promise<Response> {
     } catch {
       // not JSON
     }
+    if (r.status === 401) window.dispatchEvent(new Event(code === 'locked' ? LOCKED : SIGNED_OUT))
     throw new HttpError(r.status, msg, code)
   }
   return r
@@ -171,6 +179,14 @@ export const beginCheck = async () => (await sendJSON<RequestOptions>('POST', '/
 export const finishCheck = (answer: unknown) => sendJSON<{ verified_until: number }>('POST', '/api/unlock/finish', answer)
 /** Password mode: the password again, as proof. */
 export const verifyPassword = (password: string) => sendJSON<{ verified_until: number }>('POST', '/api/verify', { password })
+/** The app is on screen: keeps it unlocked for another lock time. keepalive lets it go out as the page is hidden. */
+export const present = async (keepalive = false) => {
+  await check(await fetch('/api/present', { method: 'POST', keepalive }))
+}
+export const LOCK_CHOICES = [1, 5, 15, 60, 480, 0]
+export const setLockMinutes = (minutes: number) => sendJSON('PUT', '/api/lock', { minutes })
+export const lockNow = () => sendJSON('POST', '/api/lock/now')
+
 /** OIDC: sign in again at the provider, which must ask for the password or passkey even if it has a session. */
 export const reauthURL = (next: string) => `/auth/oidc/login?reauth=1&next=${encodeURIComponent(next)}`
 
