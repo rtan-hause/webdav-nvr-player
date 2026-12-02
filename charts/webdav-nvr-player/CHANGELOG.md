@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/rtan-hause/webdav-nvr-player/compare/webdav-nvr-player-chart-v0.3.2...webdav-nvr-player-chart-v0.4.0) (2026-12-02)
+
+
+### Features
+
+* work out the app lock's passkey domain from PUBLIC_URL ([#67](https://github.com/rtan-hause/webdav-nvr-player/issues/67)) ([aefcb25](https://github.com/rtan-hause/webdav-nvr-player/commit/aefcb25f5f37f7d1de5ec3247d6c5ff589fe2e99))
+
 ## [0.3.2](https://github.com/rtan-hause/webdav-nvr-player/compare/webdav-nvr-player-chart-v0.3.1...webdav-nvr-player-chart-v0.3.2) (2026-11-28)
 
 
