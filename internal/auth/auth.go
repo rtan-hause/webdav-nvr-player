@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/rtan-hause/webdav-nvr-player/internal/config"
@@ -55,6 +56,7 @@ type Options struct {
 	Store     *store.Store
 	PublicURL string      // used for the OIDC callback and to decide on Secure cookies
 	OIDC      config.OIDC // AUTH=oidc only
+	AppLock   config.AppLock
 	Now       func() time.Time
 	Client    *http.Client // for talking to the OIDC provider (tests swap it)
 }
@@ -65,6 +67,8 @@ type Manager struct {
 	now     func() time.Time
 	limit   *limiter
 	oidc    *oidcClient
+	wa      *webauthn.WebAuthn // nil when the app lock is off
+	cer     ceremonies
 	dummyPW []byte // compared against when a username doesn't exist, so timing doesn't tell
 }
 
@@ -81,6 +85,9 @@ func New(opts Options) *Manager {
 	m.dummyPW, _ = bcrypt.GenerateFromPassword([]byte("not a real password"), bcryptCost)
 	if opts.Mode == config.AuthOIDC {
 		m.oidc = newOIDC(opts.OIDC, opts.PublicURL+"/auth/oidc/callback", m.opts.Client)
+	}
+	if opts.Mode != config.AuthNone {
+		m.wa = newWebAuthn(opts.AppLock)
 	}
 	return m
 }
@@ -154,9 +161,10 @@ func newPassword() (string, string, error) {
 type ctxKey struct{}
 
 type identity struct {
-	userID    int64
-	user      string
-	tokenHash string
+	userID     int64
+	user       string
+	tokenHash  string
+	verifiedMS int64
 }
 
 // User returns the signed-in user for a request that went through Protect ("" with AUTH=none).
@@ -197,8 +205,15 @@ func (m *Manager) clearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: m.secure(r), SameSite: http.SameSiteLaxMode})
 }
 
-// startSession signs a user in on this browser.
-func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID int64, user string) error {
+// startSession signs a user in on this browser, replacing any session it
+// already had. verified means the sign-in itself proved who it is (a
+// password, or an OIDC provider that had just asked).
+func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID int64, user string, verified bool) error {
+	if c, err := r.Cookie(cookieName); err == nil && c.Value != "" {
+		if err := m.opts.Store.DeleteSession(r.Context(), hashToken(c.Value)); err != nil {
+			slog.Warn("replacing the old session failed", "err", err)
+		}
+	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return err
@@ -206,14 +221,16 @@ func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID in
 	token := base64.RawURLEncoding.EncodeToString(b)
 	now := m.now()
 	expires := now.Add(time.Duration(m.sessionDays(r.Context())) * 24 * time.Hour)
-	err := m.opts.Store.CreateSession(r.Context(), store.Session{
-		TokenHash: hashToken(token), UserID: userID, Username: user, CreatedMS: now.UnixMilli(), SeenMS: now.UnixMilli(), ExpiresMS: expires.UnixMilli(),
-	})
+	x := store.Session{TokenHash: hashToken(token), UserID: userID, Username: user, CreatedMS: now.UnixMilli(), SeenMS: now.UnixMilli(), ExpiresMS: expires.UnixMilli()}
+	if verified {
+		x.VerifiedMS = now.UnixMilli()
+	}
+	err := m.opts.Store.CreateSession(r.Context(), x)
 	if err != nil {
 		return err
 	}
 	m.setCookie(w, r, token, expires)
-	slog.Info("signed in", "user", user, "via", m.opts.Mode)
+	slog.Info("signed in", "user", user, "via", m.opts.Mode, "verified", verified)
 	return nil
 }
 
@@ -247,7 +264,7 @@ func (m *Manager) current(w http.ResponseWriter, r *http.Request) (identity, boo
 			m.setCookie(w, r, c.Value, expires)
 		}
 	}
-	return identity{userID: s.UserID, user: s.Username, tokenHash: h}, true
+	return identity{userID: s.UserID, user: s.Username, tokenHash: h, verifiedMS: s.VerifiedMS}, true
 }
 
 // openAPI lists API endpoints that work without signing in. Everything else
@@ -291,6 +308,7 @@ func (m *Manager) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/settings", m.putSettings)
 	mux.HandleFunc("POST /api/password", m.changePassword)
 	mux.HandleFunc("POST /api/sessions/sign-out-others", m.signOutOthers)
+	m.passkeyRoutes(mux)
 	if m.oidc != nil {
 		mux.HandleFunc("GET /auth/oidc/login", m.oidcLogin)
 		mux.HandleFunc("GET /auth/oidc/callback", m.oidcCallback)
@@ -356,7 +374,7 @@ func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.limit.reset(key)
-	if err := m.startSession(w, r, u.ID, u.Username); err != nil {
+	if err := m.startSession(w, r, u.ID, u.Username, true); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
 		return
 	}
