@@ -154,3 +154,34 @@ func TestCameraProfileKeepsFolderCase(t *testing.T) {
 		t.Fatalf("CameraProfile = %q", cfg.CameraProfile)
 	}
 }
+
+func TestAppLockFromPublicURL(t *testing.T) {
+	for _, tc := range []struct {
+		auth, publicURL  string
+		wantRPID, origin string // empty RPID: off
+	}{
+		{"password", "https://nvr.example.com", "nvr.example.com", "https://nvr.example.com"},
+		{"password", "https://NVR.Example.com/", "nvr.example.com", "https://nvr.example.com"},
+		{"password", "https://nvr.example.com:8443", "nvr.example.com", "https://nvr.example.com:8443"},
+		{"password", "http://localhost:5173", "localhost", "http://localhost:5173"},
+		{"password", "http://192.168.1.5:8080", "", ""},
+		{"password", "https://192.168.1.5", "", ""},
+		{"password", "https://[::1]:8443", "", ""},
+		{"password", "http://nvr.example.com", "", ""},
+		{"password", "", "", ""},
+		{"none", "https://nvr.example.com", "", ""},
+	} {
+		getenv := env(map[string]string{"AUTH": tc.auth, "PUBLIC_URL": tc.publicURL})
+		cfg, err := FromEnv(getenv)
+		if err != nil {
+			t.Fatalf("%s %q: %v", tc.auth, tc.publicURL, err)
+		}
+		a := cfg.AppLock
+		if a.RPID != tc.wantRPID || a.Origin != tc.origin || a.On() != (tc.wantRPID != "") {
+			t.Errorf("%s %q: got %+v, want RP ID %q origin %q", tc.auth, tc.publicURL, a, tc.wantRPID, tc.origin)
+		}
+		if !a.On() && a.Off == "" {
+			t.Errorf("%s %q: off without a reason", tc.auth, tc.publicURL)
+		}
+	}
+}

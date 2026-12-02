@@ -123,6 +123,11 @@ func run() error {
 	case config.AuthNone:
 		slog.Warn("AUTH=none: anyone who can reach this server can watch the cameras; only use this behind a proxy that signs people in")
 	}
+	if cfg.AppLock.On() {
+		slog.Info("app lock available", "passkey_domain", cfg.AppLock.RPID, "origin", cfg.AppLock.Origin)
+	} else if cfg.Auth != config.AuthNone {
+		slog.Info("app lock off", "reason", cfg.AppLock.Off)
+	}
 	go pruneSessions(ctx, st)
 
 	opts := httpapi.Options{Version: version, UI: webui.FS(), Auth: authm}

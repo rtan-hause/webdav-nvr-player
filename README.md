@@ -44,6 +44,8 @@ A Helm chart is in [charts/webdav-nvr-player](charts/webdav-nvr-player), publish
 
 Everyone who signs in can do everything. How long an unused device stays signed in (30 days by default) is set under Settings.
 
+`PUBLIC_URL` is the address people open, like `https://nvr.example.com`. It's required for `oidc`, and also needed for the app lock (unlocking with a fingerprint or face through a passkey). Passkeys only work on an `https://` address with a host name, or `http://localhost` while developing, so the lock is off without it.
+
 ## Development
 
 Requires Go 1.27+, Node 26+, and ffmpeg.

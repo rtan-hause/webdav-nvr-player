@@ -52,7 +52,9 @@ auth:
   # none: no sign-in; only behind a proxy that already signs people in.
   mode: password
   # Where people open the app, e.g. https://nvr.example.com. Required for oidc
-  # (the redirect URL is <publicURL>/auth/oidc/callback); makes cookies Secure on https.
+  # (the redirect URL is <publicURL>/auth/oidc/callback), and also needed for
+  # the app lock (passkey unlock), which only works on an https:// host name.
+  # Makes cookies Secure on https.
   publicURL: ""
   oidc:
     issuer: ""
