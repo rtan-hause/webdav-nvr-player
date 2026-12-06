@@ -39,4 +39,4 @@ if [[ -z "$password" ]]; then
 fi
 
 [[ -d node_modules ]] || npm ci --no-audit --no-fund
-NVR_URL="http://127.0.0.1:${NVR_PORT}" NVR_PASSWORD="$password" npx playwright test "$@"
+NVR_URL="http://localhost:${NVR_PORT}" NVR_PASSWORD="$password" npx playwright test "$@"

@@ -1,8 +1,27 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { changePassword, fetchSessionDays, HttpError, isAbort, logout, logoutOthers, saveSessionDays, type AuthStatus } from './lib/api'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  beginCheck,
+  beginPasskey,
+  changePassword,
+  fetchPasskeys,
+  fetchSessionDays,
+  finishCheck,
+  finishPasskey,
+  HttpError,
+  isAbort,
+  logout,
+  logoutOthers,
+  reauthURL,
+  removePasskey,
+  saveSessionDays,
+  verifyPassword,
+  type AuthStatus,
+  type Passkeys,
+} from './lib/api'
+import { createPasskey, deviceName, getPasskey, passkeyError, supported, withDeadline } from './lib/webauthn'
 
-// Settings (#/settings): how long sessions last, the admin password, signing
-// out, and a link to the server and index status page.
+// Settings (#/settings): how long sessions last, the app lock's passkeys, the
+// admin password, signing out, and a link to the server and index status page.
 
 const SESSION_CHOICES = [1, 7, 14, 30, 90, 365]
 const MIN_PASSWORD = 10 // matches the server (auth.MinPasswordLength)
@@ -28,6 +47,7 @@ export function Settings({ auth, onSignOut }: { auth: AuthStatus; onSignOut: () 
           <>
             <Account auth={auth} onSignOut={onSignOut} />
             <SessionLength />
+            <AppLock auth={auth} />
             {auth.mode === 'password' && <Password user={auth.user ?? 'admin'} />}
           </>
         ) : (
@@ -50,9 +70,12 @@ export function Settings({ auth, onSignOut }: { auth: AuthStatus; onSignOut: () 
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId()
   return (
-    <section className="grid gap-3 rounded-xl border border-line bg-ink-1 p-4">
-      <h2 className="font-display text-lg font-semibold tracking-wide uppercase">{title}</h2>
+    <section aria-labelledby={id} className="grid gap-3 rounded-xl border border-line bg-ink-1 p-4">
+      <h2 id={id} className="font-display text-lg font-semibold tracking-wide uppercase">
+        {title}
+      </h2>
       {children}
     </section>
   )
@@ -203,6 +226,232 @@ function Password({ user }: { user: string }) {
         </button>
         {note && <Note tone={note.tone}>{note.text}</Note>}
       </form>
+    </Section>
+  )
+}
+
+// ---------- app lock: passkeys ----------
+
+const PREPARE_EVERY = 90_000 // the server keeps a WebAuthn challenge for 2 minutes
+
+/**
+ * Fetches WebAuthn options ahead of the tap that uses them, because Safari
+ * only allows create() and get() straight from a tap. take() hands them over
+ * once (fetching them then if none are ready, which is fine in Chrome), with
+ * the browser's timeout cut to what's left of the challenge.
+ */
+function usePrepared<T extends { publicKey: Record<string, unknown> }>(enabled: boolean, fetcher: () => Promise<T>) {
+  const ready = useRef<{ value: T; at: number } | null>(null)
+  useEffect(() => {
+    ready.current = null
+    if (!enabled) return
+    let live = true
+    const load = () => {
+      const at = Date.now() // before the server starts the challenge's clock
+      return fetcher()
+        .then((value) => {
+          if (live) ready.current = { value, at }
+        })
+        .catch(() => {})
+    }
+    void load()
+    const timer = window.setInterval(load, PREPARE_EVERY)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [enabled, fetcher])
+  return useCallback(async () => {
+    const r = ready.current
+    ready.current = null
+    if (r && Date.now() - r.at < PREPARE_EVERY + 15_000) return withDeadline(r.value, r.at)
+    const at = Date.now()
+    return withDeadline(await fetcher(), at)
+  }, [fetcher])
+}
+
+const dateText = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+function AppLock({ auth }: { auth: AuthStatus }) {
+  const [list, setList] = useState<Passkeys | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const [busy, setBusy] = useState(false)
+  const [name, setName] = useState(() => deviceName())
+  const [password, setPassword] = useState('')
+  const [note, setNote] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+
+  const show = useCallback((l: Passkeys) => {
+    setList(l)
+    setNow(Date.now())
+  }, [])
+  const failed = useCallback((e: unknown) => {
+    if (!isAbort(e)) setNote({ tone: 'bad', text: errorText(e) })
+  }, [])
+  const reload = () => fetchPasskeys().then(show, failed)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    fetchPasskeys(ctrl.signal).then(show, failed)
+    return () => ctrl.abort()
+  }, [show, failed])
+
+  // Proof of who's signed in lasts a few minutes; redraw when it runs out.
+  const verified = !!list && list.verified_until > now
+  useEffect(() => {
+    if (!list || !verified) return
+    const t = window.setTimeout(() => setNow(Date.now()), list.verified_until - Date.now() + 50)
+    return () => clearTimeout(t)
+  }, [list, verified])
+
+  const usable = !!list?.available && supported()
+  const takeCreation = usePrepared(usable && verified && !busy, beginPasskey)
+  const takeCheck = usePrepared(usable && !verified && !busy && (list?.passkeys.length ?? 0) > 0, beginCheck)
+
+  // Runs one step; a "verify" answer means the proof ran out, so ask again.
+  const run = async (step: () => Promise<string | null>) => {
+    setBusy(true)
+    setNote(null)
+    try {
+      const done = await step()
+      if (done) setNote({ tone: 'good', text: done })
+    } catch (e) {
+      if (e instanceof HttpError && e.code === 'verify') setNote({ tone: 'bad', text: 'Confirm it’s you again.' })
+      else if (e instanceof HttpError) setNote({ tone: 'bad', text: e.message })
+      else {
+        const msg = passkeyError(e)
+        if (msg) setNote({ tone: 'bad', text: msg })
+      }
+    } finally {
+      setBusy(false)
+      await reload()
+    }
+  }
+
+  const add = () =>
+    run(async () => {
+      const credential = await createPasskey(await takeCreation())
+      await finishPasskey(name, credential)
+      return 'Passkey added. This device can now unlock the app with your fingerprint or face.'
+    })
+  const remove = (id: number, label: string) => {
+    if (!window.confirm(`Remove the passkey “${label}”? That device won’t be able to unlock the app with it any more.`)) return
+    void run(async () => {
+      await removePasskey(id)
+      return `Removed “${label}”.`
+    })
+  }
+  const confirmWithPasskey = () =>
+    run(async () => {
+      await finishCheck(await getPasskey(await takeCheck()))
+      return null
+    })
+  const confirmWithPassword = (e: FormEvent) => {
+    e.preventDefault()
+    void run(async () => {
+      await verifyPassword(password)
+      setPassword('')
+      return null
+    })
+  }
+
+  return (
+    <Section title="App lock">
+      {!list ? (
+        note ? (
+          <div className="grid justify-items-start gap-2">
+            <Note tone={note.tone}>{note.text}</Note>
+            <button
+              type="button"
+              className={button}
+              onClick={() => {
+                setNote(null)
+                void reload()
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <p className="text-muted">Loading…</p>
+        )
+      ) : !list.available ? (
+        <p className="max-w-[60ch] text-muted">{list.reason}</p>
+      ) : (
+        <>
+          <p className="max-w-[60ch] text-muted">Unlock the app with your fingerprint or face, using a passkey saved on your phone or computer.</p>
+          {list.passkeys.length > 0 && (
+            <ul className="grid gap-2" aria-label="Passkeys">
+              {list.passkeys.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm">
+                  <b className="font-medium">{p.name}</b>
+                  <span className="text-muted">
+                    Added {dateText(p.created_ms)} · {p.last_used_ms ? `last used ${dateText(p.last_used_ms)}` : 'not used yet'}
+                  </span>
+                  <button type="button" className={`${button} ml-auto`} disabled={busy || !verified} onClick={() => remove(p.id, p.name)} aria-label={`Remove ${p.name}`}>
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {verified && !supported() ? (
+            <p className="text-muted">This browser can’t use passkeys, so it can’t add one.</p>
+          ) : verified ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="sr-only" htmlFor="passkey-name">
+                Name for this device’s passkey
+              </label>
+              <input
+                id="passkey-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={60}
+                className="w-44 rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-sm text-text focus-visible:border-sodium focus-visible:outline-none"
+              />
+              <button type="button" className={button} disabled={busy} onClick={add}>
+                {list.passkeys.length ? 'Add a passkey on this device' : 'Set up fingerprint unlock'}
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <p className="text-sm text-muted">To add or remove a passkey, confirm it’s you first.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {auth.mode === 'password' && (
+                  <form onSubmit={confirmWithPassword} className="flex flex-wrap items-center gap-2">
+                    <input type="text" name="username" autoComplete="username" value={auth.user ?? 'admin'} readOnly hidden />
+                    <label className="sr-only" htmlFor="verify-password">
+                      Password
+                    </label>
+                    <input
+                      id="verify-password"
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="Password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      className="w-44 rounded-lg border border-line bg-ink-2 px-3 py-1.5 text-sm text-text focus-visible:border-sodium focus-visible:outline-none"
+                    />
+                    <button type="submit" className={button} disabled={busy}>
+                      Confirm
+                    </button>
+                  </form>
+                )}
+                {auth.mode === 'oidc' && (
+                  <a href={reauthURL('/#/settings')} className={button}>
+                    Sign in again{auth.provider ? ` with ${auth.provider}` : ''}
+                  </a>
+                )}
+                {list.passkeys.length > 0 && supported() && (
+                  <button type="button" className={button} disabled={busy} onClick={confirmWithPasskey}>
+                    Use a passkey
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {note && <Note tone={note.tone}>{note.text}</Note>}
+        </>
+      )}
     </Section>
   )
 }

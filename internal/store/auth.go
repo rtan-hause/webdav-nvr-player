@@ -18,12 +18,24 @@ type User struct {
 
 // Session is a signed-in browser. TokenHash is the SHA-256 of the cookie value.
 type Session struct {
-	TokenHash string
-	UserID    int64  // 0 for a session from before users rows existed for everyone
-	Username  string // the user's name when the session started, for display
-	CreatedMS int64
-	SeenMS    int64
-	ExpiresMS int64
+	TokenHash  string
+	UserID     int64  // 0 for a session from before users rows existed for everyone
+	Username   string // the user's name when the session started, for display
+	CreatedMS  int64
+	SeenMS     int64
+	ExpiresMS  int64
+	VerifiedMS int64 // when it last proved who's using it (0: never)
+}
+
+// Passkey is a WebAuthn credential for the app lock.
+type Passkey struct {
+	ID           int64
+	UserID       int64
+	CredentialID []byte
+	Credential   []byte // the WebAuthn library's credential record, as JSON
+	Name         string
+	CreatedMS    int64
+	LastUsedMS   int64
 }
 
 // CountLocalUsers returns how many local (password) users exist.
@@ -75,18 +87,23 @@ func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
 	return nil
 }
 
+const insertSession = `INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms, verified_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`
+
+func sessionArgs(x Session) []any {
+	return []any{x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS, x.VerifiedMS}
+}
+
 // CreateSession stores a new session.
 func (s *Store) CreateSession(ctx context.Context, x Session) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms) VALUES (?, ?, ?, ?, ?, ?)`),
-		x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS)
+	_, err := s.db.ExecContext(ctx, s.q(insertSession), sessionArgs(x)...)
 	return err
 }
 
 // SessionByHash returns a session that hasn't expired at nowMS, or ErrNotFound.
 func (s *Store) SessionByHash(ctx context.Context, tokenHash string, nowMS int64) (Session, error) {
 	var x Session
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT token_hash, COALESCE(user_id, 0), username, created_ms, seen_ms, expires_ms FROM sessions WHERE token_hash = ? AND expires_ms > ?`), tokenHash, nowMS).
-		Scan(&x.TokenHash, &x.UserID, &x.Username, &x.CreatedMS, &x.SeenMS, &x.ExpiresMS)
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT token_hash, COALESCE(user_id, 0), username, created_ms, seen_ms, expires_ms, verified_ms FROM sessions WHERE token_hash = ? AND expires_ms > ?`), tokenHash, nowMS).
+		Scan(&x.TokenHash, &x.UserID, &x.Username, &x.CreatedMS, &x.SeenMS, &x.ExpiresMS, &x.VerifiedMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
@@ -97,6 +114,29 @@ func (s *Store) SessionByHash(ctx context.Context, tokenHash string, nowMS int64
 func (s *Store) TouchSession(ctx context.Context, tokenHash string, seenMS, expiresMS int64) error {
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET seen_ms = ?, expires_ms = ? WHERE token_hash = ?`), seenMS, expiresMS, tokenHash)
 	return err
+}
+
+// SetSessionVerified records that the session just proved who's using it.
+func (s *Store) SetSessionVerified(ctx context.Context, tokenHash string, nowMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET verified_ms = ? WHERE token_hash = ?`), nowMS, tokenHash)
+	return err
+}
+
+// ReplaceSession signs a browser in, ending the session it had (oldHash) in
+// the same transaction: either both happen or neither does.
+func (s *Store) ReplaceSession(ctx context.Context, oldHash string, x Session) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE token_hash = ?`), oldHash); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.q(insertSession), sessionArgs(x)...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DeleteSession signs one browser out.
@@ -134,4 +174,52 @@ func (s *Store) Setting(ctx context.Context, key string) (value string, ok bool,
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`), key, value)
 	return err
+}
+
+// AddPasskey stores a new passkey and returns its id.
+func (s *Store) AddPasskey(ctx context.Context, p Passkey) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, s.q(`INSERT INTO passkeys (user_id, credential_id, credential, name, created_ms, last_used_ms) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`),
+		p.UserID, p.CredentialID, string(p.Credential), p.Name, p.CreatedMS, p.LastUsedMS).Scan(&id)
+	return id, err
+}
+
+// Passkeys returns a user's passkeys, oldest first.
+func (s *Store) Passkeys(ctx context.Context, userID int64) ([]Passkey, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id, user_id, credential_id, credential, name, created_ms, last_used_ms FROM passkeys WHERE user_id = ? ORDER BY id`), userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Passkey
+	for rows.Next() {
+		var p Passkey
+		var cred string
+		if err := rows.Scan(&p.ID, &p.UserID, &p.CredentialID, &cred, &p.Name, &p.CreatedMS, &p.LastUsedMS); err != nil {
+			return nil, err
+		}
+		p.Credential = []byte(cred)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// PasskeyUsed saves a passkey's updated credential record (sign count and
+// flags) after a check. It matches the credential id too, so a row id that
+// SQLite reused for a newer passkey is left alone.
+func (s *Store) PasskeyUsed(ctx context.Context, id int64, credentialID, credential []byte, nowMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE passkeys SET credential = ?, last_used_ms = ? WHERE id = ? AND credential_id = ?`), string(credential), nowMS, id, credentialID)
+	return err
+}
+
+// DeletePasskey removes one of a user's passkeys. ErrNotFound if the user has no such passkey.
+func (s *Store) DeletePasskey(ctx context.Context, userID, id int64) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM passkeys WHERE id = ? AND user_id = ?`), id, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

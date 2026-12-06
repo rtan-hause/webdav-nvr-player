@@ -58,6 +58,8 @@ services:
       CAMERA_PROFILE: reolink
       CAMERA_TZ: UTC
       AUTH: password
+      # localhost, not 127.0.0.1: passkeys (the app lock) need a host name.
+      PUBLIC_URL: http://localhost:${NVR_PORT:-18080}
       LOG_LEVEL: debug
     ports:
       - "127.0.0.1:${NVR_PORT:-18080}:8080"
