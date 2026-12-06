@@ -9,6 +9,20 @@
 type CreationJSON = { publicKey: Record<string, unknown> & { challenge: string; user: { id: string }; excludeCredentials?: { id: string }[] } }
 type RequestJSON = { publicKey: Record<string, unknown> & { challenge: string; allowCredentials?: { id: string }[] } }
 
+/** How long the server keeps a WebAuthn challenge (auth.ceremonyFor). */
+export const CHALLENGE_MS = 120_000
+
+/**
+ * The options with the browser's timeout cut to what's left of a challenge
+ * requested at `requestedAt`, so the prompt closes before the server stops
+ * accepting the answer.
+ */
+export function withDeadline<T extends { publicKey: Record<string, unknown> }>(options: T, requestedAt: number, now = Date.now()): T {
+  const left = Math.max(1_000, CHALLENGE_MS - (now - requestedAt) - 5_000)
+  const sent = options.publicKey.timeout
+  return { ...options, publicKey: { ...options.publicKey, timeout: typeof sent === 'number' ? Math.min(sent, left) : left } }
+}
+
 export const supported = () => typeof window !== 'undefined' && 'PublicKeyCredential' in window && !!navigator.credentials
 
 export function fromB64url(s: string): Uint8Array<ArrayBuffer> {

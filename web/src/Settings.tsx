@@ -18,7 +18,7 @@ import {
   type AuthStatus,
   type Passkeys,
 } from './lib/api'
-import { createPasskey, deviceName, getPasskey, passkeyError, supported } from './lib/webauthn'
+import { createPasskey, deviceName, getPasskey, passkeyError, supported, withDeadline } from './lib/webauthn'
 
 // Settings (#/settings): how long sessions last, the app lock's passkeys, the
 // admin password, signing out, and a link to the server and index status page.
@@ -237,20 +237,23 @@ const PREPARE_EVERY = 90_000 // the server keeps a WebAuthn challenge for 2 minu
 /**
  * Fetches WebAuthn options ahead of the tap that uses them, because Safari
  * only allows create() and get() straight from a tap. take() hands them over
- * once (fetching them then if none are ready, which is fine in Chrome).
+ * once (fetching them then if none are ready, which is fine in Chrome), with
+ * the browser's timeout cut to what's left of the challenge.
  */
-function usePrepared<T>(enabled: boolean, fetcher: () => Promise<T>) {
+function usePrepared<T extends { publicKey: Record<string, unknown> }>(enabled: boolean, fetcher: () => Promise<T>) {
   const ready = useRef<{ value: T; at: number } | null>(null)
   useEffect(() => {
     ready.current = null
     if (!enabled) return
     let live = true
-    const load = () =>
-      fetcher()
+    const load = () => {
+      const at = Date.now() // before the server starts the challenge's clock
+      return fetcher()
         .then((value) => {
-          if (live) ready.current = { value, at: Date.now() }
+          if (live) ready.current = { value, at }
         })
         .catch(() => {})
+    }
     void load()
     const timer = window.setInterval(load, PREPARE_EVERY)
     return () => {
@@ -258,10 +261,12 @@ function usePrepared<T>(enabled: boolean, fetcher: () => Promise<T>) {
       clearInterval(timer)
     }
   }, [enabled, fetcher])
-  return useCallback(() => {
+  return useCallback(async () => {
     const r = ready.current
     ready.current = null
-    return r && Date.now() - r.at < PREPARE_EVERY + 15_000 ? Promise.resolve(r.value) : fetcher()
+    if (r && Date.now() - r.at < PREPARE_EVERY + 15_000) return withDeadline(r.value, r.at)
+    const at = Date.now()
+    return withDeadline(await fetcher(), at)
   }, [fetcher])
 }
 
@@ -351,7 +356,23 @@ function AppLock({ auth }: { auth: AuthStatus }) {
   return (
     <Section title="App lock">
       {!list ? (
-        <p className="text-muted">Loading…</p>
+        note ? (
+          <div className="grid justify-items-start gap-2">
+            <Note tone={note.tone}>{note.text}</Note>
+            <button
+              type="button"
+              className={button}
+              onClick={() => {
+                setNote(null)
+                void reload()
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <p className="text-muted">Loading…</p>
+        )
       ) : !list.available ? (
         <p className="max-w-[60ch] text-muted">{list.reason}</p>
       ) : (
@@ -372,8 +393,8 @@ function AppLock({ auth }: { auth: AuthStatus }) {
               ))}
             </ul>
           )}
-          {!supported() ? (
-            <p className="text-muted">This browser can’t use passkeys.</p>
+          {verified && !supported() ? (
+            <p className="text-muted">This browser can’t use passkeys, so it can’t add one.</p>
           ) : verified ? (
             <div className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor="passkey-name">
@@ -420,7 +441,7 @@ function AppLock({ auth }: { auth: AuthStatus }) {
                     Sign in again{auth.provider ? ` with ${auth.provider}` : ''}
                   </a>
                 )}
-                {list.passkeys.length > 0 && (
+                {list.passkeys.length > 0 && supported() && (
                   <button type="button" className={button} disabled={busy} onClick={confirmWithPasskey}>
                     Use a passkey
                   </button>

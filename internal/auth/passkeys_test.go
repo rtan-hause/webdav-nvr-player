@@ -171,6 +171,20 @@ func TestPasskeyCheckRejects(t *testing.T) {
 	if code, _ := r.do(t, "POST", "/api/unlock/finish", answer); code != 400 {
 		t.Fatalf("replayed answer: %d", code)
 	}
+	// Fresh options fetched while a tap is using the last ones (or from a
+	// second tab) don't cancel them: each answer finds its own challenge.
+	_, first := r.do(t, "POST", "/api/unlock/begin", map[string]any{})
+	_, second := r.do(t, "POST", "/api/unlock/begin", map[string]any{})
+	if !strings.Contains(first, `"timeout":120000`) {
+		t.Fatalf("the browser should be told the challenge lasts 2 minutes: %s", first)
+	}
+	if code, body := r.do(t, "POST", "/api/unlock/finish", phone.get(first, true)); code != 200 {
+		t.Fatalf("answer to the older of two challenges: %d %s", code, body)
+	}
+	if code, body := r.do(t, "POST", "/api/unlock/finish", phone.get(second, true)); code != 200 {
+		t.Fatalf("answer to the newer challenge: %d %s", code, body)
+	}
+
 	_, begin = r.do(t, "POST", "/api/unlock/begin", map[string]any{})
 	r.clk.add(ceremonyFor + time.Second)
 	if code, _ := r.do(t, "POST", "/api/unlock/finish", phone.get(begin, true)); code != 400 {

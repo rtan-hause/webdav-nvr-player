@@ -209,11 +209,6 @@ func (m *Manager) clearCookie(w http.ResponseWriter, r *http.Request) {
 // already had. verified means the sign-in itself proved who it is (a
 // password, or an OIDC provider that had just asked).
 func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID int64, user string, verified bool) error {
-	if c, err := r.Cookie(cookieName); err == nil && c.Value != "" {
-		if err := m.opts.Store.DeleteSession(r.Context(), hashToken(c.Value)); err != nil {
-			slog.Warn("replacing the old session failed", "err", err)
-		}
-	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return err
@@ -225,8 +220,13 @@ func (m *Manager) startSession(w http.ResponseWriter, r *http.Request, userID in
 	if verified {
 		x.VerifiedMS = now.UnixMilli()
 	}
-	err := m.opts.Store.CreateSession(r.Context(), x)
-	if err != nil {
+	// Replacing (not just adding) the session: the old one ends in the same
+	// transaction, so a failure leaves this browser signed in as it was.
+	old := ""
+	if c, err := r.Cookie(cookieName); err == nil && c.Value != "" {
+		old = hashToken(c.Value)
+	}
+	if err := m.opts.Store.ReplaceSession(r.Context(), old, x); err != nil {
 		return err
 	}
 	m.setCookie(w, r, token, expires)

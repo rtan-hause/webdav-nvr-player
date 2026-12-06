@@ -34,8 +34,13 @@ const (
 	ProofFor = 5 * time.Minute
 	// freshSignIn: an OIDC sign-in is proof when the provider checked the user this recently (auth_time).
 	freshSignIn = 2 * time.Minute
-	// ceremonyFor is how long a WebAuthn challenge can be answered.
+	// ceremonyFor is how long a WebAuthn challenge can be answered. The
+	// browser is told the same, so its prompt closes when the challenge does.
 	ceremonyFor = 2 * time.Minute
+	// maxCeremonies is how many open challenges a session keeps per kind: the
+	// web app fetches fresh options every 90 s while a tap may still be using
+	// the last ones, and two tabs can share a session.
+	maxCeremonies = 4
 
 	maxPasskeyName = 60
 )
@@ -44,7 +49,11 @@ func newWebAuthn(lock config.AppLock) *webauthn.WebAuthn {
 	if !lock.On() {
 		return nil
 	}
-	wa, err := webauthn.New(&webauthn.Config{RPID: lock.RPID, RPDisplayName: "NVR", RPOrigins: []string{lock.Origin}})
+	timeout := webauthn.TimeoutConfig{Timeout: ceremonyFor, TimeoutUVD: ceremonyFor}
+	wa, err := webauthn.New(&webauthn.Config{
+		RPID: lock.RPID, RPDisplayName: "NVR", RPOrigins: []string{lock.Origin},
+		Timeouts: webauthn.TimeoutsConfig{Login: timeout, Registration: timeout},
+	})
 	if err != nil {
 		// RPID and Origin were checked in config, so this is a programming error.
 		slog.Error("app lock turned off: passkey setup failed", "err", err)
@@ -56,15 +65,15 @@ func newWebAuthn(lock config.AppLock) *webauthn.WebAuthn {
 // ---------- challenges ----------
 
 // ceremonies keeps WebAuthn challenges between begin and finish, in memory.
-// Every ceremony belongs to a signed-in session, so they're keyed by it; a
-// restart just means trying again. This needs one replica (the chart runs one).
+// Every ceremony belongs to a signed-in session, so they're keyed by it (and
+// the kind, "register" or "check"); a restart just means trying again. This
+// needs one replica (the chart runs one).
 type ceremonies struct {
 	mu sync.Mutex
-	m  map[string]ceremony
+	m  map[string][]ceremony // oldest first, at most maxCeremonies
 }
 
 type ceremony struct {
-	kind    string // "register" or "check"
 	data    webauthn.SessionData
 	expires time.Time
 }
@@ -73,23 +82,47 @@ func (c *ceremonies) put(key, kind string, data webauthn.SessionData, now time.T
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
-		c.m = map[string]ceremony{}
+		c.m = map[string][]ceremony{}
 	}
-	for k, v := range c.m {
-		if now.After(v.expires) {
+	for k, list := range c.m {
+		live := list[:0]
+		for _, v := range list {
+			if !now.After(v.expires) {
+				live = append(live, v)
+			}
+		}
+		if len(live) == 0 {
 			delete(c.m, k)
+		} else {
+			c.m[k] = live
 		}
 	}
-	c.m[key+"|"+kind] = ceremony{kind: kind, data: data, expires: now.Add(ceremonyFor)}
+	list := append(c.m[key+"|"+kind], ceremony{data: data, expires: now.Add(ceremonyFor)})
+	if len(list) > maxCeremonies {
+		list = list[len(list)-maxCeremonies:]
+	}
+	c.m[key+"|"+kind] = list
 }
 
-// take returns the challenge once; a second finish with it fails.
-func (c *ceremonies) take(key, kind string, now time.Time) (webauthn.SessionData, bool) {
+// take returns the open challenge that an answer was made for, once; a second
+// finish with it fails.
+func (c *ceremonies) take(key, kind, challenge string, now time.Time) (webauthn.SessionData, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	v, ok := c.m[key+"|"+kind]
-	delete(c.m, key+"|"+kind)
-	return v.data, ok && !now.After(v.expires)
+	list := c.m[key+"|"+kind]
+	for i, v := range list {
+		if v.data.Challenge != challenge {
+			continue
+		}
+		list = append(list[:i:i], list[i+1:]...)
+		if len(list) == 0 {
+			delete(c.m, key+"|"+kind)
+		} else {
+			c.m[key+"|"+kind] = list
+		}
+		return v.data, !now.After(v.expires)
+	}
+	return webauthn.SessionData{}, false
 }
 
 // ---------- the user, as the WebAuthn library sees them ----------
@@ -244,15 +277,15 @@ func (m *Manager) registerFinish(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	data, ok := m.cer.take(id.tokenHash, "register", m.now())
-	if !ok {
-		httpx.Error(w, http.StatusBadRequest, "That took too long. Try again.")
-		return
-	}
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(body.Credential)
 	if err != nil {
 		slog.Warn("passkey registration unreadable", "user", id.user, "err", err)
 		httpx.Error(w, http.StatusBadRequest, "The passkey couldn’t be read. Try again.")
+		return
+	}
+	data, ok := m.cer.take(id.tokenHash, "register", parsed.Response.CollectedClientData.Challenge, m.now())
+	if !ok {
+		httpx.Error(w, http.StatusBadRequest, "That took too long. Try again.")
 		return
 	}
 	u, err := m.passkeyUser(r, id)
@@ -353,11 +386,6 @@ func (m *Manager) checkFinish(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusTooManyRequests, "Too many failed tries. Wait 15 minutes and try again.")
 		return
 	}
-	data, ok := m.cer.take(id.tokenHash, "check", now)
-	if !ok {
-		httpx.Error(w, http.StatusBadRequest, "That took too long. Try again.")
-		return
-	}
 	b, err := readBody(w, r)
 	if err != nil {
 		return
@@ -366,6 +394,11 @@ func (m *Manager) checkFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		m.limit.fail(key, now)
 		httpx.Error(w, http.StatusBadRequest, "The passkey answer couldn’t be read. Try again.")
+		return
+	}
+	data, ok := m.cer.take(id.tokenHash, "check", parsed.Response.CollectedClientData.Challenge, now)
+	if !ok {
+		httpx.Error(w, http.StatusBadRequest, "That took too long. Try again.")
 		return
 	}
 	u, err := m.passkeyUser(r, id)
@@ -387,7 +420,7 @@ func (m *Manager) checkFinish(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if raw, err := json.Marshal(cred); err == nil {
-			if err := m.opts.Store.PasskeyUsed(r.Context(), u.keys[i].ID, raw, now.UnixMilli()); err != nil {
+			if err := m.opts.Store.PasskeyUsed(r.Context(), u.keys[i].ID, cred.ID, raw, now.UnixMilli()); err != nil {
 				slog.Warn("saving passkey use failed", "err", err)
 			}
 		}

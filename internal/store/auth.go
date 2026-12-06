@@ -87,10 +87,15 @@ func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
 	return nil
 }
 
+const insertSession = `INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms, verified_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`
+
+func sessionArgs(x Session) []any {
+	return []any{x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS, x.VerifiedMS}
+}
+
 // CreateSession stores a new session.
 func (s *Store) CreateSession(ctx context.Context, x Session) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms, verified_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-		x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS, x.VerifiedMS)
+	_, err := s.db.ExecContext(ctx, s.q(insertSession), sessionArgs(x)...)
 	return err
 }
 
@@ -115,6 +120,23 @@ func (s *Store) TouchSession(ctx context.Context, tokenHash string, seenMS, expi
 func (s *Store) SetSessionVerified(ctx context.Context, tokenHash string, nowMS int64) error {
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET verified_ms = ? WHERE token_hash = ?`), nowMS, tokenHash)
 	return err
+}
+
+// ReplaceSession signs a browser in, ending the session it had (oldHash) in
+// the same transaction: either both happen or neither does.
+func (s *Store) ReplaceSession(ctx context.Context, oldHash string, x Session) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE token_hash = ?`), oldHash); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.q(insertSession), sessionArgs(x)...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DeleteSession signs one browser out.
@@ -183,9 +205,10 @@ func (s *Store) Passkeys(ctx context.Context, userID int64) ([]Passkey, error) {
 }
 
 // PasskeyUsed saves a passkey's updated credential record (sign count and
-// flags) after a check.
-func (s *Store) PasskeyUsed(ctx context.Context, id int64, credential []byte, nowMS int64) error {
-	_, err := s.db.ExecContext(ctx, s.q(`UPDATE passkeys SET credential = ?, last_used_ms = ? WHERE id = ?`), string(credential), nowMS, id)
+// flags) after a check. It matches the credential id too, so a row id that
+// SQLite reused for a newer passkey is left alone.
+func (s *Store) PasskeyUsed(ctx context.Context, id int64, credentialID, credential []byte, nowMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE passkeys SET credential = ?, last_used_ms = ? WHERE id = ? AND credential_id = ?`), string(credential), nowMS, id, credentialID)
 	return err
 }
 

@@ -60,6 +60,28 @@ func TestUsersSessionsSettings(t *testing.T) {
 		if _, err := s.SessionByHash(ctx, "a", t0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("deleted session: %v", err)
 		}
+		// ReplaceSession ends the old session and starts the new one together.
+		s.CreateSession(ctx, Session{TokenHash: "r1", UserID: adminID, Username: "admin", ExpiresMS: t0 + 10*sec})
+		s.CreateSession(ctx, Session{TokenHash: "r2", UserID: adminID, Username: "admin", ExpiresMS: t0 + 10*sec})
+		if err := s.ReplaceSession(ctx, "r1", Session{TokenHash: "r3", UserID: adminID, Username: "admin", ExpiresMS: t0 + 10*sec}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SessionByHash(ctx, "r1", t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("replaced session: %v", err)
+		}
+		if _, err := s.SessionByHash(ctx, "r3", t0); err != nil {
+			t.Fatalf("new session: %v", err)
+		}
+		// The insert fails (r2 exists), so the delete of r3 is rolled back.
+		if err := s.ReplaceSession(ctx, "r3", Session{TokenHash: "r2", UserID: adminID, Username: "admin", ExpiresMS: t0 + 10*sec}); err == nil {
+			t.Fatal("a duplicate token hash must fail")
+		}
+		if _, err := s.SessionByHash(ctx, "r3", t0); err != nil {
+			t.Fatalf("a failed replace must keep the old session: %v", err)
+		}
+		if err := s.ReplaceSession(ctx, "", Session{TokenHash: "r4", UserID: adminID, Username: "admin", ExpiresMS: t0 + 10*sec}); err != nil {
+			t.Fatalf("no old session: %v", err)
+		}
 		s.CreateSession(ctx, Session{TokenHash: "old", UserID: adminID, Username: "admin", ExpiresMS: t0})
 		if err := s.PruneSessions(ctx, t0+1); err != nil {
 			t.Fatal(err)
@@ -180,7 +202,11 @@ func TestPasskeysAndVerified(t *testing.T) {
 		}
 		s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{4}, Credential: []byte(`{}`), Name: "Mac", CreatedMS: t0})
 
-		if err := s.PasskeyUsed(ctx, id, []byte(`{"a":2}`), t0+9*sec); err != nil {
+		if err := s.PasskeyUsed(ctx, id, []byte{1, 2, 3}, []byte(`{"a":2}`), t0+9*sec); err != nil {
+			t.Fatal(err)
+		}
+		// A row id that now belongs to a different credential is left alone.
+		if err := s.PasskeyUsed(ctx, id, []byte{4}, []byte(`{"wrong":1}`), t0+10*sec); err != nil {
 			t.Fatal(err)
 		}
 		ps, err := s.Passkeys(ctx, alice)
