@@ -390,6 +390,7 @@ func (m *Manager) checkFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	now = m.now() // the challenge must still be open when the answer has arrived
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(b)
 	if err != nil {
 		m.limit.fail(key, now)
