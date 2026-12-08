@@ -59,7 +59,10 @@ func newRig(t *testing.T, opts Options) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	clk := &clock{t: time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)}
+	// Starts at the real time: the client's cookie jar checks a cookie's expiry
+	// against the real clock, so a fixed date stops working once its sessions
+	// would have expired. Tests only move it forward.
+	clk := &clock{t: time.Now().UTC().Truncate(time.Second)}
 	opts.Store, opts.Now = st, clk.now
 	r := &rig{st: st, clk: clk}
 	mux := http.NewServeMux()
@@ -354,7 +357,7 @@ func newFakeIDP(t *testing.T, clientID string) *fakeIDP {
 func TestOIDCSignIn(t *testing.T) {
 	idp := newFakeIDP(t, "nvr")
 	r := newRig(t, Options{Mode: config.AuthOIDC, OIDC: config.OIDC{Issuer: idp.srv.URL, ClientID: "nvr", ClientSecret: "s", Scopes: []string{"openid", "email"}, Name: "Zitadel"}})
-	// The rig's clock is fixed in 2026; the fake provider signs with real time.
+	// The fake provider checks tokens against the real time, which keeps moving.
 	r.m.now = time.Now
 
 	if _, body := r.do(t, "GET", "/api/auth", nil); !strings.Contains(body, `"provider":"Zitadel"`) || !strings.Contains(body, `"signed_in":false`) {
