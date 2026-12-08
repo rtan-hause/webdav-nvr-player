@@ -323,6 +323,10 @@ func (m *Manager) registerFinish(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// This session just proved who it is; don't lock it the moment its user becomes lock-enabled.
+	if err := m.opts.Store.SetSessionUnlocked(r.Context(), id.tokenHash, unlockedUntil(id.lockMinutes, m.now())); err != nil {
+		slog.Warn("unlocking after adding a passkey failed", "err", err)
+	}
 	slog.Info("passkey added", "user", id.user, "name", name)
 	httpx.JSON(w, http.StatusOK, passkeyJSON{ID: pid, Name: name, CreatedMS: now})
 }
@@ -426,10 +430,12 @@ func (m *Manager) checkFinish(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := m.opts.Store.SetSessionVerified(r.Context(), id.tokenHash, now.UnixMilli()); err != nil {
+	// A passkey check is proof of who it is, and unlocks the app lock.
+	if err := m.opts.Store.UnlockSession(r.Context(), id.tokenHash, now.UnixMilli(), unlockedUntil(id.lockMinutes, now)); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	slog.Info("unlocked with a passkey", "user", id.user)
 	httpx.JSON(w, http.StatusOK, map[string]int64{"verified_until": now.Add(ProofFor).UnixMilli()})
 }
 

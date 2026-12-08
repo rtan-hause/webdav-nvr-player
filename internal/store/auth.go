@@ -25,6 +25,11 @@ type Session struct {
 	SeenMS     int64
 	ExpiresMS  int64
 	VerifiedMS int64 // when it last proved who's using it (0: never)
+
+	// App lock.
+	UnlockedUntilMS int64 // locked from then on, if the user has passkeys
+	LockMinutes     int   // how long the app can be away before it locks; 0: only when signing in
+	LockEnabled     bool  // read only: the user has at least one passkey
 }
 
 // Passkey is a WebAuthn credential for the app lock.
@@ -87,10 +92,10 @@ func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
 	return nil
 }
 
-const insertSession = `INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms, verified_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`
+const insertSession = `INSERT INTO sessions (token_hash, user_id, username, created_ms, seen_ms, expires_ms, verified_ms, unlocked_until_ms, lock_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 func sessionArgs(x Session) []any {
-	return []any{x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS, x.VerifiedMS}
+	return []any{x.TokenHash, sql.NullInt64{Int64: x.UserID, Valid: x.UserID != 0}, x.Username, x.CreatedMS, x.SeenMS, x.ExpiresMS, x.VerifiedMS, x.UnlockedUntilMS, x.LockMinutes}
 }
 
 // CreateSession stores a new session.
@@ -102,8 +107,10 @@ func (s *Store) CreateSession(ctx context.Context, x Session) error {
 // SessionByHash returns a session that hasn't expired at nowMS, or ErrNotFound.
 func (s *Store) SessionByHash(ctx context.Context, tokenHash string, nowMS int64) (Session, error) {
 	var x Session
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT token_hash, COALESCE(user_id, 0), username, created_ms, seen_ms, expires_ms, verified_ms FROM sessions WHERE token_hash = ? AND expires_ms > ?`), tokenHash, nowMS).
-		Scan(&x.TokenHash, &x.UserID, &x.Username, &x.CreatedMS, &x.SeenMS, &x.ExpiresMS, &x.VerifiedMS)
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT token_hash, COALESCE(user_id, 0), username, created_ms, seen_ms, expires_ms, verified_ms, unlocked_until_ms, lock_minutes,
+		EXISTS (SELECT 1 FROM passkeys WHERE passkeys.user_id = sessions.user_id)
+		FROM sessions WHERE token_hash = ? AND expires_ms > ?`), tokenHash, nowMS).
+		Scan(&x.TokenHash, &x.UserID, &x.Username, &x.CreatedMS, &x.SeenMS, &x.ExpiresMS, &x.VerifiedMS, &x.UnlockedUntilMS, &x.LockMinutes, &x.LockEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
@@ -137,6 +144,33 @@ func (s *Store) ReplaceSession(ctx context.Context, oldHash string, x Session) e
 		return err
 	}
 	return tx.Commit()
+}
+
+// SetSessionUnlocked sets when the session locks (0: now).
+func (s *Store) SetSessionUnlocked(ctx context.Context, tokenHash string, untilMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET unlocked_until_ms = ? WHERE token_hash = ?`), untilMS, tokenHash)
+	return err
+}
+
+// ExtendSessionUnlocked moves when the session locks to untilMS, but only if
+// it's still unlocked at nowMS and its lock time is still minutes. A presence
+// ping that raced "Lock now" or a lock-time change then can't undo it.
+func (s *Store) ExtendSessionUnlocked(ctx context.Context, tokenHash string, minutes int, nowMS, untilMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET unlocked_until_ms = ? WHERE token_hash = ? AND lock_minutes = ? AND unlocked_until_ms > ?`), untilMS, tokenHash, minutes, nowMS)
+	return err
+}
+
+// UnlockSession records a passkey check: proof of who's using the session,
+// and unlocked until untilMS.
+func (s *Store) UnlockSession(ctx context.Context, tokenHash string, nowMS, untilMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET verified_ms = ?, unlocked_until_ms = ? WHERE token_hash = ?`), nowMS, untilMS, tokenHash)
+	return err
+}
+
+// SetLockMinutes changes the session's lock time and when it next locks.
+func (s *Store) SetLockMinutes(ctx context.Context, tokenHash string, minutes int, untilMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET lock_minutes = ?, unlocked_until_ms = ? WHERE token_hash = ?`), minutes, untilMS, tokenHash)
+	return err
 }
 
 // DeleteSession signs one browser out.

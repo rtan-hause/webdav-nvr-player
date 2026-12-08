@@ -46,6 +46,16 @@ Everyone who signs in can do everything. How long an unused device stays signed 
 
 `PUBLIC_URL` is the address people open, like `https://nvr.example.com`. It's required for `oidc`, and also needed for the app lock (unlocking with a fingerprint or face through a passkey). Passkeys only work on an `https://` address with a host name, or `http://localhost` while developing, so the lock is off without it.
 
+### App lock
+
+On a phone, add the player to the home screen (Chrome: "Install app"; Safari: Share → Add to Home Screen) and it opens full screen like an app. With sign-in on and `PUBLIC_URL` set to an `https://` address, Settings → App lock can add a passkey, after which the app asks for a fingerprint or face whenever it's opened after time away, like a banking app:
+
+- The lock is per account: once someone adds a passkey, every device they're signed in on locks after time away. Another device unlocks with its own passkey, the phone's (via the browser's QR code prompt), or by signing in again. The lock time is set per device (5 minutes by default); a device set to "Only when signing in" doesn't lock after time away. "Lock now" locks that device at once, not the others.
+- While locked, the server refuses everything but unlocking and signing out, video included.
+- "Sign in again" on the Unlock screen signs that device out. With `oidc`, the provider has to ask for its password or passkey again, even if it's already signed in.
+- Lost phone: on another device, sign in again, use "Sign out other devices", then remove that phone's passkey under Settings → App lock. In that order: removing an account's last passkey turns the lock off, so the phone has to be signed out first.
+- The phone's app switcher may still show the last frame on screen. A web app can't block that.
+
 ## Development
 
 Requires Go 1.27+, Node 26+, and ffmpeg.

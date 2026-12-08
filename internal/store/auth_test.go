@@ -192,6 +192,9 @@ func TestPasskeysAndVerified(t *testing.T) {
 		if x, _ := s.SessionByHash(ctx, "a", t0); x.VerifiedMS != t0+5*sec {
 			t.Fatalf("verified_ms = %d", x.VerifiedMS)
 		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.LockEnabled || x.LockMinutes != 0 || x.UnlockedUntilMS != 0 {
+			t.Fatalf("lock before any passkey: %+v", x)
+		}
 
 		id, err := s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{1, 2, 3}, Credential: []byte(`{"a":1}`), Name: "Pixel", CreatedMS: t0})
 		if err != nil {
@@ -202,6 +205,48 @@ func TestPasskeysAndVerified(t *testing.T) {
 		}
 		s.AddPasskey(ctx, Passkey{UserID: alice, CredentialID: []byte{4}, Credential: []byte(`{}`), Name: "Mac", CreatedMS: t0})
 
+		if x, _ := s.SessionByHash(ctx, "a", t0); !x.LockEnabled {
+			t.Fatal("a user with a passkey is lock-enabled")
+		}
+		if err := s.SetLockMinutes(ctx, "a", 15, t0+15*60*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.LockMinutes != 15 || x.UnlockedUntilMS != t0+15*60*sec {
+			t.Fatalf("lock minutes: %+v", x)
+		}
+		if err := s.UnlockSession(ctx, "a", t0+7*sec, t0+99*sec); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetSessionUnlocked(ctx, "a", t0+98*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.VerifiedMS != t0+7*sec || x.UnlockedUntilMS != t0+98*sec {
+			t.Fatalf("unlock: %+v", x)
+		}
+		if err := s.ExtendSessionUnlocked(ctx, "a", 15, t0+10*sec, t0+200*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.UnlockedUntilMS != t0+200*sec {
+			t.Fatalf("extend while unlocked: %+v", x)
+		}
+		// A ping that read the session before "Lock now" doesn't unlock it again.
+		s.SetSessionUnlocked(ctx, "a", 0)
+		if err := s.ExtendSessionUnlocked(ctx, "a", 15, t0+11*sec, t0+300*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.UnlockedUntilMS != 0 {
+			t.Fatalf("extend after lock now: %+v", x)
+		}
+		// Nor one that read the old lock time before it changed.
+		s.SetLockMinutes(ctx, "a", 0, 1<<62)
+		if err := s.ExtendSessionUnlocked(ctx, "a", 15, t0+12*sec, t0+400*sec); err != nil {
+			t.Fatal(err)
+		}
+		if x, _ := s.SessionByHash(ctx, "a", t0); x.UnlockedUntilMS != 1<<62 {
+			t.Fatalf("extend after a lock time change: %+v", x)
+		}
+		s.UnlockSession(ctx, "a", t0+7*sec, t0+98*sec)
+		s.SetLockMinutes(ctx, "a", 15, t0+98*sec)
 		if err := s.PasskeyUsed(ctx, id, []byte{1, 2, 3}, []byte(`{"a":2}`), t0+9*sec); err != nil {
 			t.Fatal(err)
 		}
