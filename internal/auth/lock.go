@@ -63,7 +63,10 @@ func (m *Manager) lockRoutes(mux *http.ServeMux) {
 func (m *Manager) present(w http.ResponseWriter, r *http.Request) {
 	id := identityOf(r)
 	if id.lockEnabled && id.lockMinutes > 0 {
-		if err := m.opts.Store.SetSessionUnlocked(r.Context(), id.tokenHash, unlockedUntil(id.lockMinutes, m.now())); err != nil {
+		// Conditional: "Lock now" or a new lock time may have landed since
+		// Protect read the session, and this mustn't undo it.
+		now := m.now()
+		if err := m.opts.Store.ExtendSessionUnlocked(r.Context(), id.tokenHash, id.lockMinutes, now.UnixMilli(), unlockedUntil(id.lockMinutes, now)); err != nil {
 			httpx.Error(w, http.StatusInternalServerError, err.Error())
 			return
 		}

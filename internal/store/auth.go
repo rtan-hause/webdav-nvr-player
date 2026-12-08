@@ -152,6 +152,14 @@ func (s *Store) SetSessionUnlocked(ctx context.Context, tokenHash string, untilM
 	return err
 }
 
+// ExtendSessionUnlocked moves when the session locks to untilMS, but only if
+// it's still unlocked at nowMS and its lock time is still minutes. A presence
+// ping that raced "Lock now" or a lock-time change then can't undo it.
+func (s *Store) ExtendSessionUnlocked(ctx context.Context, tokenHash string, minutes int, nowMS, untilMS int64) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET unlocked_until_ms = ? WHERE token_hash = ? AND lock_minutes = ? AND unlocked_until_ms > ?`), untilMS, tokenHash, minutes, nowMS)
+	return err
+}
+
 // UnlockSession records a passkey check: proof of who's using the session,
 // and unlocked until untilMS.
 func (s *Store) UnlockSession(ctx context.Context, tokenHash string, nowMS, untilMS int64) error {

@@ -23,11 +23,15 @@ export function relock() {
 
 /**
  * For a user with the lock on: covers the app as soon as it's hidden (and
- * pauses it), uncovers it on return unless the lock time has passed, and
- * sends present pings while it's on screen. Returns whether to draw the cover.
+ * pauses it), relocks on return if the lock time has passed, and sends present
+ * pings while it's on screen. The cover comes off only once a ping succeeds
+ * while on screen: the server may have locked earlier than this side thinks
+ * (a hide ping that never arrived), and offline nothing would tell it so.
+ * Returns whether to draw the cover.
  */
 export function useAppLock(auth: AuthStatus): boolean {
-  const [covered, setCovered] = useState(false)
+  // A page that loads in the background starts covered, like one that was hidden.
+  const [covered, setCovered] = useState(() => document.visibilityState === 'hidden')
   const enabled = !!auth.lock_enabled
   const minutes = auth.lock_minutes ?? 0
 
@@ -35,7 +39,13 @@ export function useAppLock(auth: AuthStatus): boolean {
     if (!enabled) return
     let hiddenAt = 0
     // A "locked" answer fires LOCKED (lib/api), which relocks.
-    const ping = (keepalive = false) => present(keepalive).catch(() => {})
+    const ping = (keepalive = false) =>
+      present(keepalive).then(
+        () => {
+          if (document.visibilityState === 'visible') setCovered(false)
+        },
+        () => {},
+      )
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         hiddenAt = Date.now()
@@ -48,11 +58,11 @@ export function useAppLock(auth: AuthStatus): boolean {
         return
       }
       if (minutes > 0 && hiddenAt && Date.now() - hiddenAt >= minutes * 60_000) return relock()
-      setCovered(false)
       void ping()
     }
     document.addEventListener('visibilitychange', onVisibility)
-    void ping()
+    // Only while on screen: a page loaded in the background mustn't extend the lock time.
+    if (document.visibilityState === 'visible') void ping()
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void ping()
     }, PRESENT_EVERY)
@@ -62,5 +72,5 @@ export function useAppLock(auth: AuthStatus): boolean {
     }
   }, [enabled, minutes])
 
-  return covered
+  return enabled && covered
 }
