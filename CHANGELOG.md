@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0](https://github.com/rtan-hause/webdav-nvr-player/compare/v0.3.1...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* add a Today button to the day navigator ([#63](https://github.com/rtan-hause/webdav-nvr-player/issues/63)) ([f343cfd](https://github.com/rtan-hause/webdav-nvr-player/commit/f343cfd073d87856f83b3d987f312a6f03d53104))
+* add passkeys and proof of identity for the app lock ([#68](https://github.com/rtan-hause/webdav-nvr-player/issues/68)) ([fa2a554](https://github.com/rtan-hause/webdav-nvr-player/commit/fa2a5549eb5f6bc9f77072df2d937009c9ca2305))
+* download a clip, or just part of it ([#64](https://github.com/rtan-hause/webdav-nvr-player/issues/64)) ([3073898](https://github.com/rtan-hause/webdav-nvr-player/commit/30738988253b9569ef794385968a8ad742e871be))
+* give OIDC users a users row keyed on issuer and subject ([#66](https://github.com/rtan-hause/webdav-nvr-player/issues/66)) ([c495b88](https://github.com/rtan-hause/webdav-nvr-player/commit/c495b8870801c45e5b839d9ff959aa0052459098))
+* lock the app after time away until a passkey unlocks it ([#69](https://github.com/rtan-hause/webdav-nvr-player/issues/69)) ([7823127](https://github.com/rtan-hause/webdav-nvr-player/commit/78231276c915d52e1542052a0bbc93c6084e6463))
+* make the player installable as a phone app ([#65](https://github.com/rtan-hause/webdav-nvr-player/issues/65)) ([29f47bd](https://github.com/rtan-hause/webdav-nvr-player/commit/29f47bdb5fe6bb45757dd31793d0a8702925b46c))
+* work out the app lock's passkey domain from PUBLIC_URL ([#67](https://github.com/rtan-hause/webdav-nvr-player/issues/67)) ([aefcb25](https://github.com/rtan-hause/webdav-nvr-player/commit/aefcb25f5f37f7d1de5ec3247d6c5ff589fe2e99))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/coreos/go-oidc/v3 to v3.22.0 ([#83](https://github.com/rtan-hause/webdav-nvr-player/issues/83)) ([603b72d](https://github.com/rtan-hause/webdav-nvr-player/commit/603b72dbcd5f7c233d4f3b8f63ab1a2832e36dc3))
+* **deps:** update module golang.org/x/crypto to v0.60.0 ([#88](https://github.com/rtan-hause/webdav-nvr-player/issues/88)) ([e7b010c](https://github.com/rtan-hause/webdav-nvr-player/commit/e7b010c5dda4210561d28b19a4eeab0afe54f3d2))
+* **deps:** update module modernc.org/sqlite to v1.64.0 ([#77](https://github.com/rtan-hause/webdav-nvr-player/issues/77)) ([fb5eb1d](https://github.com/rtan-hause/webdav-nvr-player/commit/fb5eb1da1e8c177578e52ab66ca729cf3ba80ff9))
+
 ## [0.3.1](https://github.com/rtan-hause/webdav-nvr-player/compare/v0.3.0...v0.3.1) (2026-11-28)
 
 
