@@ -2,7 +2,7 @@ module github.com/rtan-hause/webdav-nvr-player
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
