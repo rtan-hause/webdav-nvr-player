@@ -35,7 +35,7 @@ services:
       - recordings:/srv
 
   dav:
-    image: rclone/rclone:1.76.0
+    image: rclone/rclone:1.76.1
     # Mounted at /dav/ like SFTPGo, which is what the README documents.
     command: serve webdav /srv --addr :8080 --baseurl /dav --user nvr --pass e2e-pass --read-only
     volumes:
