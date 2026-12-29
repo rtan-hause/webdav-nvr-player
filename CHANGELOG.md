@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.1](https://github.com/rtan-hause/webdav-nvr-player/compare/v0.4.0...v0.4.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/jackc/pgx/v5 to v5.14.0 ([#125](https://github.com/rtan-hause/webdav-nvr-player/issues/125)) ([e4dd146](https://github.com/rtan-hause/webdav-nvr-player/commit/e4dd14635ac9514b69f7c4925befd3fb9e31c74d))
+* **deps:** update module github.com/jackc/pgx/v5 to v5.14.1 ([#128](https://github.com/rtan-hause/webdav-nvr-player/issues/128)) ([b46748e](https://github.com/rtan-hause/webdav-nvr-player/commit/b46748e2179138d7ef767a2a16c1c84a3126f1ec))
+* **deps:** update module golang.org/x/crypto to v0.61.0 ([#95](https://github.com/rtan-hause/webdav-nvr-player/issues/95)) ([aebe750](https://github.com/rtan-hause/webdav-nvr-player/commit/aebe75095e8957adb6a063b0d28a4b68e20ff604))
+* **deps:** update module golang.org/x/crypto to v0.62.0 ([#111](https://github.com/rtan-hause/webdav-nvr-player/issues/111)) ([bbfe4ac](https://github.com/rtan-hause/webdav-nvr-player/commit/bbfe4accccfc2c7eeb341bf491687f153af0faf3))
+* **deps:** update module golang.org/x/image to v0.49.0 ([#96](https://github.com/rtan-hause/webdav-nvr-player/issues/96)) ([6f5a341](https://github.com/rtan-hause/webdav-nvr-player/commit/6f5a34159b369cbb4c7c9e9e6336c96359630ac6))
+
 ## [0.4.0](https://github.com/rtan-hause/webdav-nvr-player/compare/v0.3.1...v0.4.0) (2026-12-09)
 
 
