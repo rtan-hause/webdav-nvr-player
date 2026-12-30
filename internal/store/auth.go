@@ -179,10 +179,10 @@ func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
 	return err
 }
 
-// DeleteOtherSessions signs out every session except keepHash (empty keeps none).
-// With userID set it only touches that user's sessions.
+// DeleteOtherSessions signs a user out everywhere except keepHash (empty keeps
+// none). Other users' sessions are never touched.
 func (s *Store) DeleteOtherSessions(ctx context.Context, userID int64, keepHash string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE token_hash <> ? AND (? = 0 OR user_id = ?)`), keepHash, userID, userID)
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE token_hash <> ? AND user_id = ?`), keepHash, userID)
 	if err != nil {
 		return 0, err
 	}
