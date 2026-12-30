@@ -112,7 +112,7 @@ func TestDownloadCutsSection(t *testing.T) {
 	path := "2026/11/06/Front Door_00_20261106215852.mp4"
 	st.AddClips(ctx, []store.NewFile{{CameraID: cam, Path: path, TimeMS: t0, Size: int64(len(data))}})
 	q, _ := st.ClipsToProbe(ctx, t0, 10)
-	st.SetClipProbed(ctx, q[0].ID, t0+20_000, "avc1", 320, 180)
+	st.SetClipProbed(ctx, q[0], t0+20_000, "avc1", 320, 180)
 
 	signer := signedurl.New()
 	var srv *httptest.Server

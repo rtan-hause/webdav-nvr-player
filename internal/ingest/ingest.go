@@ -518,11 +518,11 @@ func (in *Ingester) probeClip(ctx context.Context, c store.Clip) {
 		}
 		permanent := errors.Is(err, media.ErrNotMP4) || c.Attempts+1 >= in.o.MaxAttempts
 		in.o.Log.Warn("couldn't read clip", "path", c.Path, "err", err, "giving_up", permanent)
-		_ = in.o.Store.SetClipFailed(ctx, c.ID, err.Error(), in.backoff(c.Attempts), permanent)
+		_ = in.o.Store.SetClipFailed(ctx, c, err.Error(), in.backoff(c.Attempts), permanent)
 		return
 	}
 	end := c.StartMS + info.Duration.Milliseconds()
-	if err := in.o.Store.SetClipProbed(ctx, c.ID, end, info.Codec, info.Width, info.Height); err != nil {
+	if err := in.o.Store.SetClipProbed(ctx, c, end, info.Codec, info.Width, info.Height); err != nil {
 		in.o.Log.Error("saving probe result", "path", c.Path, "err", err)
 		return
 	}

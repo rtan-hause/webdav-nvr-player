@@ -370,3 +370,41 @@ func TestRecentScanSkipsFilesStillUploading(t *testing.T) {
 		t.Fatalf("full scan should add the older day's file, added %d", n)
 	}
 }
+
+func TestChangedFilesAreIndexedAgain(t *testing.T) {
+	h := newHarness(t)
+	clip := testClip(t)
+	ctx := context.Background()
+	h.run(t)
+	h.waitFor(t, "startup scan", func(store.Stats) bool { return !h.in.Status().LastFullScan.IsZero() })
+
+	// The webhook announces one clip half uploaded and one that isn't a video yet.
+	half, bad := "2026/11/06/Garage_00_20261106215000.mp4", "2026/11/06/Garage_00_20261106215100.mp4"
+	old := fixedAt.Add(-10 * time.Minute)
+	h.src.put(half, clip[:len(clip)/2], old)
+	h.src.put(bad, []byte("not a video"), old)
+	for _, p := range []string{half, bad} {
+		if _, err := h.in.Notify(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.waitFor(t, "bad clip to fail", func(s store.Stats) bool { return s.Clips[store.StatusFailed] >= 1 })
+
+	// Both uploads finish; the next routine scan picks them up.
+	h.src.put(half, clip, old.Add(time.Minute))
+	h.src.put(bad, clip, old.Add(time.Minute))
+	if n, err := h.in.ScanRecent(ctx); err != nil || n != 2 {
+		t.Fatalf("scan after the uploads finished: %d %v", n, err)
+	}
+	h.waitFor(t, "both clips with thumbnails", func(s store.Stats) bool {
+		return s.Clips[store.StatusReady] == 2 && s.Thumbs[store.ThumbDone] == 2
+	})
+	for _, p := range []string{half, bad} {
+		if c := clipByPath(t, h.st, p); c.Size != int64(len(clip)) || c.EndMS-c.StartMS < 2900 {
+			t.Errorf("%s: %+v", p, c)
+		}
+	}
+	if n, err := h.in.ScanRecent(ctx); err != nil || n != 0 {
+		t.Fatalf("an unchanged file must not be queued again: %d %v", n, err)
+	}
+}

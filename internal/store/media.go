@@ -158,14 +158,26 @@ func (s *Store) Cameras(ctx context.Context) ([]Camera, error) {
 
 // ---- inserting files ----
 
-// AddClips inserts clips not seen before, and revives ones previously marked
-// deleted (a file re-uploaded at the same path). It returns how many changed.
+// AddClips inserts clips not seen before, and queues a known clip to be probed
+// again when it was marked deleted (a file re-uploaded at the same path), its
+// size changed (indexed while still uploading, or replaced), or it had failed
+// and the file was modified since. A new modification time alone doesn't
+// requeue a working clip: moving the archive to another server can touch every
+// file. It returns how many changed.
+//
+// A requeued clip keeps its snapshot and the thumbnail made from it; without a
+// snapshot, a new frame replaces the old thumbnail.
 func (s *Store) AddClips(ctx context.Context, files []NewFile) (int, error) {
 	return s.addFiles(ctx, files, s.q(`INSERT INTO clips (camera_id, path, start_ms, size, etag, mod_ms) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (path) DO UPDATE SET status = ?, camera_id = excluded.camera_id, start_ms = excluded.start_ms,
 			size = excluded.size, etag = excluded.etag, mod_ms = excluded.mod_ms, end_ms = 0, error = '', attempts = 0,
-			next_attempt_ms = 0, thumb_state = ?, thumb_kind = '', thumb_path = '', snapshot_id = NULL, pair_deadline_ms = 0
-		WHERE clips.status = ?`), StatusPending, ThumbNone, StatusDeleted)
+			next_attempt_ms = 0, pair_deadline_ms = 0,
+			thumb_state = CASE WHEN clips.snapshot_id IS NULL THEN ? WHEN clips.thumb_state = ? THEN ? ELSE clips.thumb_state END,
+			thumb_kind = CASE WHEN clips.thumb_path = '' THEN '' ELSE clips.thumb_kind END
+		WHERE clips.status = ?
+			OR (excluded.size > 0 AND excluded.size <> clips.size)
+			OR (clips.status = ? AND excluded.mod_ms <> clips.mod_ms)`),
+		StatusPending, ThumbNone, ThumbFailed, ThumbSnapshot, StatusDeleted, StatusFailed)
 }
 
 // AddSnapshots is AddClips for snapshots.
@@ -264,21 +276,25 @@ func (s *Store) Snapshot(ctx context.Context, id int64) (Snapshot, error) {
 	return sn, err
 }
 
-// SetClipProbed records the probe result and marks the clip ready.
-func (s *Store) SetClipProbed(ctx context.Context, id, endMS int64, codec string, width, height int) error {
+// SetClipProbed records the result of probing c and marks it ready. If the
+// file changed or was deleted since c was read, the result is out of date and
+// nothing is saved; a changed clip is still queued.
+func (s *Store) SetClipProbed(ctx context.Context, c Clip, endMS int64, codec string, width, height int) error {
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE clips SET status = ?, end_ms = ?, codec = ?, width = ?, height = ?,
-		error = '', attempts = 0, next_attempt_ms = 0 WHERE id = ?`), StatusReady, endMS, codec, width, height, id)
+		error = '', attempts = 0, next_attempt_ms = 0 WHERE id = ? AND status = ? AND size = ? AND mod_ms = ?`),
+		StatusReady, endMS, codec, width, height, c.ID, StatusPending, c.Size, c.ModMS)
 	return err
 }
 
-// SetClipFailed records a probe error. A permanent failure stops retries.
-func (s *Store) SetClipFailed(ctx context.Context, id int64, msg string, nextAttemptMS int64, permanent bool) error {
+// SetClipFailed records an error probing c, unless the file changed since c
+// was read. A permanent failure stops retries until the file changes.
+func (s *Store) SetClipFailed(ctx context.Context, c Clip, msg string, nextAttemptMS int64, permanent bool) error {
 	status := StatusPending
 	if permanent {
 		status = StatusFailed
 	}
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE clips SET status = ?, error = ?, attempts = attempts + 1, next_attempt_ms = ?
-		WHERE id = ? AND status = ?`), status, msg, nextAttemptMS, id, StatusPending)
+		WHERE id = ? AND status = ? AND size = ? AND mod_ms = ?`), status, msg, nextAttemptMS, c.ID, StatusPending, c.Size, c.ModMS)
 	return err
 }
 

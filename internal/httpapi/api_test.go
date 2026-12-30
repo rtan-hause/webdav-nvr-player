@@ -108,7 +108,7 @@ func newFixture(t *testing.T) fixture {
 			pending = c
 		}
 	}
-	st.SetClipProbed(ctx, ready.ID, t0+28_000, "hvc1", 3840, 2160)
+	st.SetClipProbed(ctx, ready, t0+28_000, "hvc1", 3840, 2160)
 	tm := &thumbs.Maker{Dir: dir}
 	thumbRel := thumbs.RelPath(ready.ID)
 	os.MkdirAll(filepath.Join(dir, filepath.Dir(thumbRel)), 0o750)
@@ -330,7 +330,7 @@ func TestStreamRemuxesFragmentedClip(t *testing.T) {
 	path := "2026/11/06/Garage_00_20261106215852.mp4"
 	st.AddClips(ctx, []store.NewFile{{CameraID: cam, Path: path, TimeMS: t0, Size: int64(len(src))}})
 	q, _ := st.ClipsToProbe(ctx, t0, 10)
-	st.SetClipProbed(ctx, q[0].ID, t0+3000, "avc1", 320, 180)
+	st.SetClipProbed(ctx, q[0], t0+3000, "avc1", 320, 180)
 	h := New(Options{UI: testUI(), Index: &Index{
 		Store: st, Ingest: &fakeIngest{}, Thumbs: &thumbs.Maker{Dir: dir}, Signer: signedurl.New(), Location: la,
 		Source: fakeStream{files: map[string][]byte{path: src}},
