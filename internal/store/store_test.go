@@ -96,7 +96,7 @@ func addSnap(t *testing.T, s *Store, cam int64, path string, tsMS int64) Snapsho
 
 func probe(t *testing.T, s *Store, c Clip, durMS int64) {
 	t.Helper()
-	if err := s.SetClipProbed(ctx, c.ID, c.StartMS+durMS, "hvc1", 3840, 2160); err != nil {
+	if err := s.SetClipProbed(ctx, c, c.StartMS+durMS, "hvc1", 3840, 2160); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -141,6 +141,93 @@ func TestAddIsIdempotentAndRevivesDeleted(t *testing.T) {
 	})
 }
 
+func TestAddRequeuesChangedClips(t *testing.T) {
+	backends(t, func(t *testing.T, s *Store) {
+		cam := mustCam(t, s, "Living Room")
+		file := func(path string, size, modMS int64) []NewFile {
+			return []NewFile{{CameraID: cam, Path: path, TimeMS: t0, Size: size, ModMS: modMS}}
+		}
+		add := func(f []NewFile, want int) Clip {
+			t.Helper()
+			if n, err := s.AddClips(ctx, f); err != nil || n != want {
+				t.Fatalf("add %+v = %d %v, want %d", f[0], n, err, want)
+			}
+			c, err := s.collectByPath(f[0].Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+
+		// A working clip with its snapshot's thumbnail.
+		a := add(file("A.mp4", 100, t0), 1)
+		probe(t, s, a, 5*sec)
+		sn := addSnap(t, s, cam, "A.jpg", t0)
+		if id, err := s.PairSnapshot(ctx, sn.ID, 2*sec); err != nil || id != a.ID {
+			t.Fatalf("pair: %d %v", id, err)
+		}
+		if err := s.SetThumb(ctx, a, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
+			t.Fatal(err)
+		}
+		// Only touched, or listed without a size: left alone.
+		add(file("A.mp4", 100, t0+sec), 0)
+		add(file("A.mp4", 0, t0), 0)
+		// Grown: probed again, keeping the snapshot and thumbnail.
+		a2 := add(file("A.mp4", 200, t0+sec), 1)
+		if a2.ID != a.ID || a2.Status != StatusPending || a2.Size != 200 || a2.ModMS != t0+sec || a2.EndMS != 0 {
+			t.Fatalf("grown clip not requeued: %+v", a2)
+		}
+		if a2.SnapshotID != sn.ID || a2.ThumbState != ThumbDone || a2.ThumbPath != "thumbs/0/1.jpg" || a2.ThumbKind != ThumbKindSnapshot {
+			t.Fatalf("grown clip lost its snapshot: %+v", a2)
+		}
+		// A probe of the old file that finishes late must not count, either way.
+		probe(t, s, a, 5*sec)
+		if err := s.SetClipFailed(ctx, a, "cut off", 0, true); err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := s.Clip(ctx, a.ID); c.Status != StatusPending || c.EndMS != 0 || c.Attempts != 0 {
+			t.Fatalf("out-of-date probe result was saved: %+v", c)
+		}
+		probe(t, s, a2, 28*sec)
+		if c, _ := s.Clip(ctx, a.ID); c.Status != StatusReady || c.EndMS != t0+28*sec {
+			t.Fatalf("after the new probe: %+v", c)
+		}
+		add(file("A.mp4", 200, t0+sec), 0)
+
+		// Without a snapshot, the frame is made again.
+		b := add(file("B.mp4", 100, t0), 1)
+		probe(t, s, b, 5*sec)
+		if err := s.SetThumb(ctx, b, "thumbs/0/2.jpg", ThumbKindFrame); err != nil {
+			t.Fatal(err)
+		}
+		if c := add(file("B.mp4", 200, t0), 1); c.ThumbState != ThumbNone || c.ThumbPath != "thumbs/0/2.jpg" {
+			t.Fatalf("frame should be remade, over the old file: %+v", c)
+		}
+		// A thumbnail job for the old file that finishes late must not count, either way.
+		if err := s.SetThumb(ctx, b, "thumbs/0/2.jpg", ThumbKindFrame); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetThumbFailed(ctx, b, "cut off", t0+3600*sec, true); err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := s.Clip(ctx, b.ID); c.Status != StatusPending || c.ThumbState != ThumbNone || c.Attempts != 0 || c.NextAttemptMS != 0 {
+			t.Fatalf("out-of-date thumbnail result was saved: %+v", c)
+		}
+
+		// A failed clip stays failed until the file changes in any way.
+		f := add(file("F.mp4", 100, t0), 1)
+		if err := s.SetClipFailed(ctx, f, "not an MP4", 0, true); err != nil {
+			t.Fatal(err)
+		}
+		if c := add(file("F.mp4", 100, t0), 0); c.Status != StatusFailed {
+			t.Fatalf("unchanged failed clip: %+v", c)
+		}
+		if c := add(file("F.mp4", 100, t0+sec), 1); c.Status != StatusPending || c.Attempts != 0 || c.Error != "" {
+			t.Fatalf("modified failed clip not requeued: %+v", c)
+		}
+	})
+}
+
 func TestProbeQueueAndFailures(t *testing.T) {
 	backends(t, func(t *testing.T, s *Store) {
 		cam := mustCam(t, s, "Garage")
@@ -151,7 +238,7 @@ func TestProbeQueueAndFailures(t *testing.T) {
 		if err != nil || len(due) != 2 || due[0].ID != newer.ID {
 			t.Fatalf("newest first: %+v %v", due, err)
 		}
-		if err := s.SetClipFailed(ctx, older.ID, "timeout", t0+30*sec, false); err != nil {
+		if err := s.SetClipFailed(ctx, older, "timeout", t0+30*sec, false); err != nil {
 			t.Fatal(err)
 		}
 		due, _ = s.ClipsToProbe(ctx, t0, 10)
@@ -162,7 +249,7 @@ func TestProbeQueueAndFailures(t *testing.T) {
 		if len(due) != 2 {
 			t.Fatalf("retry due: %+v", due)
 		}
-		if err := s.SetClipFailed(ctx, older.ID, "not an MP4", 0, true); err != nil {
+		if err := s.SetClipFailed(ctx, older, "not an MP4", 0, true); err != nil {
 			t.Fatal(err)
 		}
 		c, _ := s.Clip(ctx, older.ID)
@@ -268,7 +355,7 @@ func TestThumbLifecycleAndDeletion(t *testing.T) {
 		if _, err := s.PairSnapshot(ctx, sn.ID, 2*sec); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.SetThumb(ctx, c.ID, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
+		if err := s.SetThumb(ctx, c, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
 			t.Fatal(err)
 		}
 		if due, _ := s.ClipsNeedingThumb(ctx, t0, 10); len(due) != 0 {
