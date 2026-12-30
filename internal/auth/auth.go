@@ -480,9 +480,10 @@ func (m *Manager) changePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// signOutOthers ends the signed-in user's sessions on their other devices.
 func (m *Manager) signOutOthers(w http.ResponseWriter, r *http.Request) {
 	id, _ := r.Context().Value(ctxKey{}).(identity)
-	n, err := m.opts.Store.DeleteOtherSessions(r.Context(), 0, id.tokenHash)
+	n, err := m.opts.Store.DeleteOtherSessions(r.Context(), id.userID, id.tokenHash)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, err.Error())
 		return

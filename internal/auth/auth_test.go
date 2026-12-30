@@ -243,6 +243,45 @@ func TestSettingsAndPassword(t *testing.T) {
 	}
 }
 
+func TestSignOutOthersOnlyEndsYourOwnSessions(t *testing.T) {
+	r := newRig(t, Options{Mode: config.AuthPassword})
+	ctx := context.Background()
+	browser := func(userID int64, name, device string) *rig {
+		b := &rig{srv: r.srv, st: r.st, clk: r.clk, client: &http.Client{CheckRedirect: r.client.CheckRedirect}}
+		b.client.Jar, _ = cookiejar.New(nil)
+		now := r.clk.now().UnixMilli()
+		token := name + "-" + device
+		if err := r.st.CreateSession(ctx, store.Session{TokenHash: hashToken(token), UserID: userID, Username: name, CreatedMS: now, SeenMS: now, ExpiresMS: now + 3600_000}); err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(r.srv.URL)
+		b.client.Jar.SetCookies(u, []*http.Cookie{{Name: cookieName, Value: token}})
+		return b
+	}
+	var ids []int64
+	for _, name := range []string{"ana", "ben"} {
+		id, err := r.st.CreateUser(ctx, name, "x", r.clk.now().UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	laptop, phone, ben := browser(ids[0], "ana", "laptop"), browser(ids[0], "ana", "phone"), browser(ids[1], "ben", "phone")
+
+	if code, body := laptop.do(t, "POST", "/api/sessions/sign-out-others", nil); code != 200 || !strings.Contains(body, `"signed_out":1`) {
+		t.Fatalf("sign out others: %d %s", code, body)
+	}
+	for _, tc := range []struct {
+		name string
+		b    *rig
+		want int
+	}{{"this device", laptop, 200}, {"the user's other device", phone, 401}, {"another user", ben, 200}} {
+		if code, _ := tc.b.do(t, "GET", "/api/clips", nil); code != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, code, tc.want)
+		}
+	}
+}
+
 func TestWrongPasswordLimit(t *testing.T) {
 	r := newRig(t, Options{Mode: config.AuthPassword})
 	pw, _ := r.m.Bootstrap(context.Background())
