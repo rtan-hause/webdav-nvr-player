@@ -63,10 +63,10 @@ func TestMediaInIgnoresCameraZone(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Profile{}.Classify("2026/11/28/Front Door G4 2026-11-28T15-38-50-0800 smartDetectZone (vehicle).mp4")
-	if got := m.In(la).UTC().Format(time.RFC3339); got != "2026-11-28T23:38:50Z" {
+	if got := m.In(la, time.Time{}).UTC().Format(time.RFC3339); got != "2026-11-28T23:38:50Z" {
 		t.Fatalf("UTC = %s", got)
 	}
-	if got := m.In(la).Format("2006-01-02 15:04:05"); got != "2026-11-28 15:38:50" {
+	if got := m.In(la, time.Time{}).Format("2006-01-02 15:04:05"); got != "2026-11-28 15:38:50" {
 		t.Fatalf("local = %s", got)
 	}
 }

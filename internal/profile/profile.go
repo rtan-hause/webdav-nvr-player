@@ -46,13 +46,52 @@ type Media struct {
 }
 
 // In converts the wall-clock time to an instant in loc.
-func (m Media) In(loc *time.Location) time.Time {
+//
+// When clocks go back, an hour of wall-clock times happens twice. uploaded
+// (when the file was last modified on the server; zero if unknown) picks which
+// one: a file can't be uploaded before it was recorded, so the second is meant
+// when the upload came after it. An upload long after both says nothing (the
+// file may have been copied since), and then the first is used.
+func (m Media) In(loc *time.Location, uploaded time.Time) time.Time {
 	l := m.Local
 	zone := loc
 	if m.UTC {
 		zone = time.UTC
 	}
-	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), l.Second(), l.Nanosecond(), zone).In(loc)
+	t := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), l.Second(), l.Nanosecond(), zone).In(loc)
+	if m.UTC {
+		return t
+	}
+	first, second, twice := repeated(t)
+	if !twice {
+		return t
+	}
+	if !uploaded.Before(second.Add(-clockSkew)) && uploaded.Before(second.Add(uploadWithin)) {
+		return second
+	}
+	return first
+}
+
+const (
+	clockSkew    = time.Minute // how far the server's clock may be behind the camera's
+	uploadWithin = time.Hour   // later than this after the recording, the upload time isn't evidence
+)
+
+// repeated returns both instants that share t's wall-clock time in its zone,
+// when there are two (clocks went back around then).
+func repeated(t time.Time) (first, second time.Time, twice bool) {
+	// The zone offsets well before and after t; they differ around a change.
+	_, before := t.Add(-12 * time.Hour).Zone()
+	_, after := t.Add(12 * time.Hour).Zone()
+	if before <= after {
+		return t, t, false // no change, or clocks went forward
+	}
+	_, now := t.Zone()
+	first = t.Add(time.Duration(now-before) * time.Second)
+	second = t.Add(time.Duration(now-after) * time.Second)
+	_, o1 := first.Zone()
+	_, o2 := second.Zone()
+	return first, second, o1 == before && o2 == after
 }
 
 // Pairing says which uploaded snapshot belongs to which clip.
