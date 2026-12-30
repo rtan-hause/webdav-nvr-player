@@ -350,6 +350,31 @@ func TestWebhookAndLateSnapshot(t *testing.T) {
 	}
 }
 
+// The same wall-clock hour is recorded twice when clocks go back: the clips
+// from each pass, and their snapshots, must not land on top of each other.
+func TestClipsAroundClocksGoingBack(t *testing.T) {
+	h := newHarness(t)
+	clip, snap := testClip(t), testJPEG(t)
+	day := "2026/11/01/"
+	first, second := day+"Garage_00_20261101013000.mp4", day+"Garage_00_20261101013010.mp4"
+	t1 := time.Date(2026, 11, 1, 8, 30, 0, 0, time.UTC)  // 01:30:00 PDT
+	t2 := time.Date(2026, 11, 1, 9, 30, 10, 0, time.UTC) // 01:30:10 PST
+	h.src.put(first, clip, t1.Add(30*time.Second))
+	h.src.put(second, clip, t2.Add(30*time.Second))
+	h.src.put(day+"Garage_00_20261101013011.jpg", snap, t2.Add(5*time.Second))
+	h.run(t)
+
+	h.waitFor(t, "2 clips with thumbnails", func(s store.Stats) bool { return s.Thumbs[store.ThumbDone] == 2 })
+	for p, want := range map[string]time.Time{first: t1, second: t2} {
+		if got := time.UnixMilli(clipByPath(t, h.st, p).StartMS); !got.Equal(want) {
+			t.Errorf("%s starts %v, want %v", p, got.UTC(), want)
+		}
+	}
+	if c := clipByPath(t, h.st, second); c.ThumbKind != store.ThumbKindSnapshot {
+		t.Errorf("second pass clip should pair with its snapshot: %+v", c)
+	}
+}
+
 func TestRecentScanSkipsFilesStillUploading(t *testing.T) {
 	h := newHarness(t)
 	clip := testClip(t)

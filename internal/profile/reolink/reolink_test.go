@@ -54,7 +54,7 @@ func TestMediaInTimeZone(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Profile{}.Classify("Living Room_00_20261106215852.mp4")
-	got := m.In(la).UTC().Format(time.RFC3339)
+	got := m.In(la, time.Time{}).UTC().Format(time.RFC3339)
 	if got != "2026-11-07T05:58:52Z" { // PST is UTC-8 after Nov 1
 		t.Fatalf("UTC = %s", got)
 	}

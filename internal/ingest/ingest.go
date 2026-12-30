@@ -363,7 +363,7 @@ func (in *Ingester) add(ctx context.Context, entries []webdav.Entry) (int, error
 		if err != nil {
 			return 0, err
 		}
-		f := store.NewFile{CameraID: cam, Path: e.Path, TimeMS: m.In(in.o.Location).UnixMilli(), Size: e.Size, ETag: e.ETag, ModMS: e.ModTime.UnixMilli()}
+		f := store.NewFile{CameraID: cam, Path: e.Path, TimeMS: m.In(in.o.Location, e.ModTime).UnixMilli(), Size: e.Size, ETag: e.ETag, ModMS: e.ModTime.UnixMilli()}
 		if e.ModTime.IsZero() {
 			f.ModMS = 0
 		}
