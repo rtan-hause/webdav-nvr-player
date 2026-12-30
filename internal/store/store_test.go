@@ -166,7 +166,7 @@ func TestAddRequeuesChangedClips(t *testing.T) {
 		if id, err := s.PairSnapshot(ctx, sn.ID, 2*sec); err != nil || id != a.ID {
 			t.Fatalf("pair: %d %v", id, err)
 		}
-		if err := s.SetThumb(ctx, a.ID, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
+		if err := s.SetThumb(ctx, a, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
 			t.Fatal(err)
 		}
 		// Only touched, or listed without a size: left alone.
@@ -197,11 +197,21 @@ func TestAddRequeuesChangedClips(t *testing.T) {
 		// Without a snapshot, the frame is made again.
 		b := add(file("B.mp4", 100, t0), 1)
 		probe(t, s, b, 5*sec)
-		if err := s.SetThumb(ctx, b.ID, "thumbs/0/2.jpg", ThumbKindFrame); err != nil {
+		if err := s.SetThumb(ctx, b, "thumbs/0/2.jpg", ThumbKindFrame); err != nil {
 			t.Fatal(err)
 		}
 		if c := add(file("B.mp4", 200, t0), 1); c.ThumbState != ThumbNone || c.ThumbPath != "thumbs/0/2.jpg" {
 			t.Fatalf("frame should be remade, over the old file: %+v", c)
+		}
+		// A thumbnail job for the old file that finishes late must not count, either way.
+		if err := s.SetThumb(ctx, b, "thumbs/0/2.jpg", ThumbKindFrame); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetThumbFailed(ctx, b, "cut off", t0+3600*sec, true); err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := s.Clip(ctx, b.ID); c.Status != StatusPending || c.ThumbState != ThumbNone || c.Attempts != 0 || c.NextAttemptMS != 0 {
+			t.Fatalf("out-of-date thumbnail result was saved: %+v", c)
 		}
 
 		// A failed clip stays failed until the file changes in any way.
@@ -345,7 +355,7 @@ func TestThumbLifecycleAndDeletion(t *testing.T) {
 		if _, err := s.PairSnapshot(ctx, sn.ID, 2*sec); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.SetThumb(ctx, c.ID, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
+		if err := s.SetThumb(ctx, c, "thumbs/0/1.jpg", ThumbKindSnapshot); err != nil {
 			t.Fatal(err)
 		}
 		if due, _ := s.ClipsNeedingThumb(ctx, t0, 10); len(due) != 0 {

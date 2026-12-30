@@ -423,21 +423,25 @@ func (s *Store) UnpairForFrame(ctx context.Context, clipID int64) error {
 
 // ---- thumbnails ----
 
-// SetThumb records a finished thumbnail.
-func (s *Store) SetThumb(ctx context.Context, clipID int64, path string, kind ThumbKind) error {
+// SetThumb records a finished thumbnail of c. If the file changed or was
+// deleted since c was read, nothing is saved: a changed clip gets a new
+// thumbnail once it has been probed again.
+func (s *Store) SetThumb(ctx context.Context, c Clip, path string, kind ThumbKind) error {
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE clips SET thumb_state = ?, thumb_kind = ?, thumb_path = ?, error = '',
-		attempts = 0, next_attempt_ms = 0 WHERE id = ?`), ThumbDone, kind, path, clipID)
+		attempts = 0, next_attempt_ms = 0 WHERE id = ? AND status = ? AND size = ? AND mod_ms = ?`),
+		ThumbDone, kind, path, c.ID, StatusReady, c.Size, c.ModMS)
 	return err
 }
 
-// SetThumbFailed records a thumbnail error; permanent failures stop retries.
-func (s *Store) SetThumbFailed(ctx context.Context, clipID int64, msg string, nextAttemptMS int64, permanent bool) error {
+// SetThumbFailed records an error making c's thumbnail, unless the file
+// changed since c was read; permanent failures stop retries.
+func (s *Store) SetThumbFailed(ctx context.Context, c Clip, msg string, nextAttemptMS int64, permanent bool) error {
+	set, args := `error = ?, attempts = attempts + 1, next_attempt_ms = ?`, []any{msg, nextAttemptMS}
 	if permanent {
-		_, err := s.db.ExecContext(ctx, s.q(`UPDATE clips SET thumb_state = ?, error = ?, attempts = attempts + 1, next_attempt_ms = ? WHERE id = ?`),
-			ThumbFailed, msg, nextAttemptMS, clipID)
-		return err
+		set, args = set+`, thumb_state = ?`, append(args, ThumbFailed)
 	}
-	_, err := s.db.ExecContext(ctx, s.q(`UPDATE clips SET error = ?, attempts = attempts + 1, next_attempt_ms = ? WHERE id = ?`), msg, nextAttemptMS, clipID)
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE clips SET `+set+` WHERE id = ? AND status = ? AND size = ? AND mod_ms = ?`),
+		append(args, c.ID, StatusReady, c.Size, c.ModMS)...)
 	return err
 }
 

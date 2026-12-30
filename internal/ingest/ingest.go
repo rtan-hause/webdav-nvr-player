@@ -608,10 +608,10 @@ func (in *Ingester) makeThumb(ctx context.Context, clipID int64) {
 	if err != nil {
 		permanent := c.Attempts+1 >= in.o.MaxAttempts
 		in.o.Log.Warn("thumbnail failed", "path", c.Path, "kind", kind, "err", err, "giving_up", permanent)
-		_ = in.o.Store.SetThumbFailed(ctx, c.ID, err.Error(), in.backoff(c.Attempts), permanent)
+		_ = in.o.Store.SetThumbFailed(ctx, c, err.Error(), in.backoff(c.Attempts), permanent)
 		return
 	}
-	if err := in.o.Store.SetThumb(ctx, c.ID, rel, kind); err != nil {
+	if err := in.o.Store.SetThumb(ctx, c, rel, kind); err != nil {
 		in.o.Log.Error("saving thumbnail", "path", c.Path, "err", err)
 	}
 }
